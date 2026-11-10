@@ -39,6 +39,14 @@ export type AreaCopyInput = {
   authorId: string;
   /** The new roadmap's name */
   name: string;
+  /**
+   * False leaves the new roadmap without a parent. The copies still read the
+   * source goals' series, so the "copied" marks and the recipes are unaffected;
+   * what goes is the roadmap relation, and with it the national goal drawn next
+   * to each copy on the goal page (on the same axis, which flattens a copy that
+   * is a fraction of a percent of it).
+   */
+  linkParent?: boolean;
   goals: NationalGoalSeed[];
 };
 
@@ -69,7 +77,7 @@ export type AreaCopyPlan = {
   input: AreaCopyInput;
   accessControl: { id: string, sharing: Sharing };
   roadmap: { id: string, description: string, actor: string, type: RoadmapType };
-  iteration: { id: string, version: number, targetVersion: number, description: string, status: IterationStatus };
+  iteration: { id: string, version: number, targetVersion: number | null, description: string, status: IterationStatus };
   /** The org's materialized statistics, read by the copies' recipes */
   externals: MaterializedExternal[];
   copies: CopiedGoal[];
@@ -161,7 +169,7 @@ export async function planAreaCopy(t: TFunction, input: AreaCopyInput, statistic
     iteration: {
       id: randomUUID(),
       version: 1,
-      targetVersion: source.version,
+      targetVersion: input.linkParent === false ? null : source.version,
       description: richText(`Kopia av ${source.roadmapName} version ${source.version}, skalad till ${area.name}.`),
       status: IterationStatus.PUBLISHED,
     },
@@ -252,8 +260,8 @@ export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
 
   const statements: string[] = [
     `INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(accessControl.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${org}, ${sqlString(accessControl.sharing)});`,
-    `INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`parent_roadmap_id\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(roadmap.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${sqlString(input.name)}, ${sqlString(roadmap.description)}, ${sqlString(roadmap.type)}, ${sqlString(roadmap.actor)}, ${sqlString(input.area.code)}, ${sqlString(input.source.roadmapId)}, ${author}, ${sqlString(accessControl.id)});`,
-    `INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`target_version\`, \`status\`, \`published_at\`) VALUES (${sqlString(iteration.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${author}, ${sqlString(iteration.description)}, ${sqlString(roadmap.id)}, ${iteration.version}, ${iteration.targetVersion}, ${sqlString(iteration.status)}, UTC_TIMESTAMP(3));`,
+    `INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`parent_roadmap_id\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(roadmap.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${sqlString(input.name)}, ${sqlString(roadmap.description)}, ${sqlString(roadmap.type)}, ${sqlString(roadmap.actor)}, ${sqlString(input.area.code)}, ${sqlString(input.linkParent === false ? null : input.source.roadmapId)}, ${author}, ${sqlString(accessControl.id)});`,
+    `INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`target_version\`, \`status\`, \`published_at\`) VALUES (${sqlString(iteration.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${author}, ${sqlString(iteration.description)}, ${sqlString(roadmap.id)}, ${iteration.version}, ${iteration.targetVersion ?? "NULL"}, ${sqlString(iteration.status)}, UTC_TIMESTAMP(3));`,
   ];
 
   const series = planSeries(plan);
@@ -382,6 +390,7 @@ export function areaCopyReport(plan: AreaCopyPlan, notes: StatisticsNotes | null
   const counts = areaCopyCounts(plan);
   const lines: string[] = [`# ${input.name}`, ""];
   lines.push(`Kopia av "${input.source.roadmapName}" version ${input.source.version}, skalad till ${input.area.name} (${input.area.code}).`, "");
+  lines.push(`- Länkad till källan som överordnad färdplan: ${input.linkParent === false ? "nej (--no-parent)" : "ja"}`);
   lines.push(`- Mål i källan: ${input.source.goalCount}`);
   lines.push(`- Mål som kopieras: ${copies.length} (${counts.listed} listade, ${counts.unlisted} olistade${counts.featured ? `, ${counts.featured} utvalda` : ""})`);
   lines.push(`- Mål som hoppas över: ${skipped.length}`);

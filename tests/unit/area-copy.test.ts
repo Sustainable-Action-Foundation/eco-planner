@@ -76,6 +76,18 @@ test.describe("planAreaCopy", () => {
     expect(richText("x")).toBe('{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"x"}]}]}');
   });
 
+  test("the parent link can be left out, without touching what the copies read", async () => {
+    const plan = await planAreaCopy(t, { ...input, linkParent: false }, statistics);
+    expect(plan.iteration.targetVersion).toBeNull();
+    const { statements } = areaCopySql(plan);
+    expect(statements[1]).toContain("'2582', NULL, 'author-id'");
+    expect(statements[2]).toContain(", 1, NULL, 'PUBLISHED'");
+    for (const copy of plan.copies) expect(copy.series.sourceIds).toContain(copy.source.dataSeriesId);
+    const linked = areaCopySql(await planAreaCopy(t, input, statistics)).statements;
+    expect(linked[1]).toContain("'2582', 'source-roadmap', 'author-id'");
+    expect(linked[2]).toContain(", 1, 3, 'PUBLISHED'");
+  });
+
   test("every goal keeps its identity and gets a recipe over the source goal's series", async () => {
     const plan = await planAreaCopy(t, input, statistics);
     expect(plan.skipped).toEqual([]);

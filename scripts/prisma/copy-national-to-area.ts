@@ -21,6 +21,8 @@
  *   ... --statistics <file>  keeps the fetched statistics in the file and reads them from it when it
  *                            exists, so a report and the SQL made later rest on the same numbers
  *   ... --offline            statistics from the committed snapshot only (the seed's; no network)
+ *   ... --no-parent          the new roadmap gets no parent roadmap (the goal page then stops drawing the
+ *                            national goal next to each copy, which flattens a copy scaled to a small area)
  *   ... --intensive-as-is    goals without a working method of their own whose unit is a share, a rate
  *                            or missing are copied unchanged instead of scaled by population (the
  *                            default follows the goal form, which starts them on the population ratio)
@@ -179,6 +181,7 @@ async function main() {
   const doWrite = args.includes("--write");
   const offline = args.includes("--offline");
   const intensiveAsIs = args.includes("--intensive-as-is");
+  const linkParent = !args.includes("--no-parent");
 
   const source = await findSource(sourceId);
   const [geoArea, org, author, taken] = await Promise.all([
@@ -246,6 +249,7 @@ async function main() {
     orgId,
     authorId,
     name,
+    linkParent,
     goals,
   }, gathered.statistics, { intensiveAsIs });
   plan.skipped.push(...withoutSeries.map(goal => ({ goal, failures: ["källans mål saknar dataserie"] })));
