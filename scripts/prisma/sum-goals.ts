@@ -17,7 +17,8 @@
  *   ... --write               writes straight to DATABASE_URL (the same statements, one connection)
  *   ... --report <file>       the report to a file instead of stdout
  *   ... --leaf <text>         last segment of the new goals' indicator parameter, under the prefix
- *                             (default "Total energianvändning")
+ *                             (default "Alla energibärare": the roadmap tree sorts a group by indicator
+ *                             parameter, and this puts the total first in its group)
  *   ... --name <text>         the new goals' name; {group} is the prefix's last segment
  *                             (default "{group}: total energianvändning"; "" for unnamed)
  *   ... --description <text>  instead of the default sentence; {group} as above
@@ -53,7 +54,7 @@ async function main() {
   const prefixes = argValues(args, "--prefix").map(prefix => prefix.replace(/\\+$/, ""));
   if (prefixes.length === 0) requiredArg(args, "--prefix");
   if (new Set(prefixes).size !== prefixes.length) throw new Error("The same --prefix is given twice");
-  const leaf = argValues(args, "--leaf")[0] ?? "Total energianvändning";
+  const leaf = argValues(args, "--leaf")[0] ?? "Alla energibärare";
   const namePattern = argValues(args, "--name")[0] ?? "{group}: total energianvändning";
   const descriptionPattern = argValues(args, "--description")[0] ?? null;
   const sqlFile = args.includes("--sql") ? requiredArg(args, "--sql") : null;
