@@ -37,14 +37,14 @@
  * The SQL route exists because bulk prod writes go over ssh as generated SQL (see the prod runbook).
  */
 import fs from "node:fs";
-import mariadb from "mariadb";
 import { prisma } from "@/lib/prisma";
 import { GoalListing, IterationStatus, RoadmapType } from "@/lib/prisma/generated";
 import { isISOIshDate } from "@/types/typeguards";
 import type { DateValues, GeoAreaRef } from "@/types";
 import { areaCopyCounts, areaCopyReport, areaCopySql, areaCopySqlFile, planAreaCopy } from "../lib/areaCopy";
-import type { AreaCopyPlan, StatisticsNotes } from "../lib/areaCopy";
+import type { StatisticsNotes } from "../lib/areaCopy";
 import type { NationalGoalSeed } from "../lib/leapCopyPlan";
+import { runPlanSql } from "../lib/runPlanSql";
 import { fetchStatistic, isNoRowsError, sleep } from "../lib/statisticsFetch";
 import { loadSnapshot, requiredStatistics } from "../lib/statisticsSnapshot";
 import type { SnapshotRequest, StatisticsSnapshot } from "../lib/statisticsSnapshot";
@@ -127,42 +127,6 @@ async function findSource(id: string) {
   if (!iteration) throw new Error(`No version or roadmap with a published version has the id ${id}`);
   if (iteration.roadmap.type !== RoadmapType.NATIONAL) throw new Error(`"${iteration.roadmap.name}" is not a national roadmap (${iteration.roadmap.type}); the scaling methods assume the source describes the nation`);
   return iteration;
-}
-
-/** Runs the plan's SQL on one connection: guards, one transaction checked before it commits, then the stored counts. */
-async function write(plan: AreaCopyPlan): Promise<void> {
-  const url = new URL(process.env.DATABASE_URL ?? "");
-  const connection = await mariadb.createConnection({
-    host: decodeURIComponent(url.hostname),
-    port: Number(url.port || 3306),
-    user: decodeURIComponent(url.username),
-    password: decodeURIComponent(url.password),
-    database: decodeURIComponent(url.pathname.slice(1)),
-    charset: "utf8mb4",
-  });
-  const sql = areaCopySql(plan);
-  try {
-    for (const guard of sql.guards) await connection.query(guard);
-    await connection.query("START TRANSACTION");
-    try {
-      // Without their trailing semicolons: the driver takes one statement per call
-      for (const statement of sql.statements) await connection.query(statement.replace(/;$/, ""));
-      await connection.query(sql.check);
-      await connection.query("COMMIT");
-    }
-    catch (err) {
-      await connection.query("ROLLBACK");
-      throw err;
-    }
-    // Read back after the commit: the adapter has leaked statements out of transactions before, so trust the rows, not the absence of errors
-    const [stored] = await connection.query<Record<string, bigint | number>[]>(sql.verify.replace(/;$/, ""));
-    const mismatches = Object.keys(stored).filter(key => !key.endsWith("_expected") && Number(stored[key]) !== Number(stored[`${key}_expected`]));
-    console.error(Object.keys(stored).filter(key => !key.endsWith("_expected")).map(key => `${key}: ${stored[key]} (väntat ${stored[`${key}_expected`]})`).join("\n"));
-    if (mismatches.length > 0) throw new Error(`Stored rows do not match the plan: ${mismatches.join(", ")}`);
-  }
-  finally {
-    await connection.end();
-  }
 }
 
 async function main() {
@@ -264,7 +228,7 @@ async function main() {
     console.error(`SQL skriven till ${sqlFile}: ${areaCopySql(plan).statements.length} insert-satser, ${(Buffer.byteLength(sql) / 1024 / 1024).toFixed(1)} MB`);
   }
   if (doWrite) {
-    await write(plan);
+    await runPlanSql(areaCopySql(plan));
     const counts = areaCopyCounts(plan);
     console.error(`Skrev färdplanen ${plan.roadmap.id} (version ${plan.iteration.id}): ${counts.goals} mål, ${counts.series} dataserier, ${counts.records} årsvärden.`);
   }

@@ -23,11 +23,12 @@ import { RecipeDataTypes, VectorIndexPickerOptions } from "@/functions/recipe/ty
 import { parseUnit, serializeUnit } from "@/functions/unit";
 import { getLeapScalingRule, LeapScalingKind } from "@/lib/leapScaling";
 import { GoalListing, IterationStatus, RoadmapType, Sharing } from "@/lib/prisma/generated";
-import type { SerializedRecipe } from "@/functions/recipe/types";
 import type { DateValues, GeoAreaRef } from "@/types";
 import type { TFunction } from "i18next";
 import { CopyMethod, ExternalRegistry, isIntensiveUnit, planCopy, seriesGetter } from "./leapCopyPlan";
 import type { CopyOptions, MaterializedExternal, NationalGoalSeed, PlannedCopy } from "./leapCopyPlan";
+import { goalStatement, raiseIf, seriesStatements, sqlFile, sqlString, storedChecks } from "./planSql";
+import type { PlanSql, SeriesRow, StoredCount } from "./planSql";
 import type { StatisticsSnapshot } from "./statisticsSnapshot";
 
 export type AreaCopyInput = {
@@ -50,15 +51,7 @@ export type AreaCopyInput = {
   goals: NationalGoalSeed[];
 };
 
-/** A series to store, with the recipe that produces it and the series that recipe reads. */
-export type CopySeries = {
-  id: string;
-  recipeId: string;
-  recipe: SerializedRecipe;
-  unit: string | null;
-  dateValues: DateValues;
-  sourceIds: string[];
-};
+export type CopySeries = SeriesRow;
 
 export type CopiedGoal = {
   id: string;
@@ -181,8 +174,6 @@ export async function planAreaCopy(t: TFunction, input: AreaCopyInput, statistic
 
 // --- Rows -------------------------------------------------------------------
 
-type SeriesRow = { id: string, recipeId: string, recipe: SerializedRecipe, unit: string | null, dateValues: DateValues, sourceIds: string[] };
-
 /** Every series the plan stores, the statistics first: the copies' recipes read them. */
 function planSeries(plan: AreaCopyPlan): SeriesRow[] {
   return [
@@ -212,31 +203,7 @@ export function areaCopyCounts(plan: AreaCopyPlan): AreaCopyCounts {
 
 // --- SQL --------------------------------------------------------------------
 
-function sqlString(value: string | null): string {
-  return value === null ? "NULL" : `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
-}
-function sqlDate(isoIsh: string): string {
-  return sqlString(new Date(isoIsh).toISOString().slice(0, 10));
-}
-function sqlNumber(value: number): string {
-  if (!Number.isFinite(value)) throw new Error(`Refusing to write the non-finite value ${value}`);
-  return String(value);
-}
-
-export type AreaCopySql = {
-  /** Compound statements that raise unless the copy can be made: run before anything is written */
-  guards: string[];
-  /** The inserts, in dependency order; run inside one transaction */
-  statements: string[];
-  /** Compound statement that raises unless the stored rows match the plan: run before the commit */
-  check: string;
-  /** What was stored next to what the plan expected, for a human */
-  verify: string;
-};
-
-function raiseIf(condition: string, message: string): string {
-  return `BEGIN NOT ATOMIC\n  IF ${condition} THEN\n    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = ${sqlString(message)};\n  END IF;\nEND`;
-}
+export type AreaCopySql = PlanSql;
 
 /** The plan as SQL. Statement order follows the foreign keys: recipes, series, values, source links, goals. */
 export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
@@ -244,7 +211,6 @@ export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
   const org = sqlString(input.orgId);
   const author = sqlString(input.authorId);
   const counts = areaCopyCounts(plan);
-  // Prisma stores UTC whatever the server's time zone is, hence UTC_TIMESTAMP rather than NOW
   const newGoals = `FROM \`Goals\` g WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`;
 
   const guards = [
@@ -264,27 +230,25 @@ export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
     `INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`target_version\`, \`status\`, \`published_at\`) VALUES (${sqlString(iteration.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${author}, ${sqlString(iteration.description)}, ${sqlString(roadmap.id)}, ${iteration.version}, ${iteration.targetVersion ?? "NULL"}, ${sqlString(iteration.status)}, UTC_TIMESTAMP(3));`,
   ];
 
-  const series = planSeries(plan);
-  for (const row of series) {
-    statements.push(`INSERT INTO \`Recipes\` (\`id\`, \`recipe\`, \`org_id\`) VALUES (${sqlString(row.recipeId)}, ${sqlString(JSON.stringify(row.recipe))}, ${org});`);
-  }
-  for (const row of series) {
-    statements.push(`INSERT INTO \`DataSeries\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`author_id\`, \`unit\`, \`recipe_used_id\`) VALUES (${sqlString(row.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${org}, ${author}, ${sqlString(row.unit)}, ${sqlString(row.recipeId)});`);
-    const records = Object.entries(row.dateValues).map(([date, value]) => `(${sqlDate(date)}, ${sqlNumber(value)}, ${sqlString(row.id)})`);
-    if (records.length > 0) statements.push(`INSERT INTO \`DateRecords\` (\`timestamp\`, \`value\`, \`data_series_id\`) VALUES ${records.join(", ")};`);
-  }
-  // What each recipe reads (Prisma's implicit relation table: A = DataSeries, B = Recipes)
-  for (const row of series) {
-    if (row.sourceIds.length === 0) continue;
-    statements.push(`INSERT INTO \`_source_data_series\` (\`A\`, \`B\`) VALUES ${row.sourceIds.map(id => `(${sqlString(id)}, ${sqlString(row.recipeId)})`).join(", ")};`);
-  }
+  statements.push(...seriesStatements(planSeries(plan), input.orgId, input.authorId));
   for (const copy of plan.copies) {
     const goal = copy.source;
-    statements.push(`INSERT INTO \`Goals\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`indicator_parameter\`, \`listing\`, \`author_id\`, \`roadmap_iteration_id\`, \`data_series_id\`, \`baseline_id\`, \`historical_id\`) VALUES (${sqlString(copy.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${sqlString(goal.name)}, ${sqlString(goal.description)}, ${sqlString(goal.indicatorParameter)}, ${sqlString(goal.listing)}, ${author}, ${sqlString(iteration.id)}, ${sqlString(copy.series.id)}, ${sqlString(copy.baseline.id)}, ${sqlString(copy.historical?.id ?? null)});`);
+    statements.push(goalStatement({
+      id: copy.id,
+      name: goal.name,
+      description: goal.description,
+      indicatorParameter: goal.indicatorParameter,
+      listing: goal.listing,
+      authorId: input.authorId,
+      iterationId: iteration.id,
+      dataSeriesId: copy.series.id,
+      baselineId: copy.baseline.id,
+      historicalId: copy.historical?.id ?? null,
+    }));
   }
 
   // Stored next to expected, column pairs: goals, goals with a series produced by a recipe, listing, values, links to the source
-  const stored: [string, string, number][] = [
+  const stored: StoredCount[] = [
     ["goals", `SELECT COUNT(*) ${newGoals}`, counts.goals],
     ["goals_with_series_and_recipe", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`data_series_id\` JOIN \`Recipes\` r ON r.\`id\` = d.\`recipe_used_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, counts.goals],
     ["listed", `SELECT COUNT(*) ${newGoals} AND g.\`listing\` = 'LISTED'`, counts.listed],
@@ -294,40 +258,18 @@ export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
     ["goals_with_baseline", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`baseline_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, counts.goals],
     ["goals_with_history", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`historical_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, plan.copies.filter(copy => copy.historical).length],
   ];
-  const check = raiseIf(
-    stored.map(([, query, expected]) => `(${query}) <> ${expected}`).join("\n     OR "),
-    "The stored rows do not match the plan; rolled back",
-  );
-  const verify = `SELECT ${stored.map(([name, query, expected]) => `(${query}) AS \`${name}\`, ${expected} AS \`${name}_expected\``).join(",\n       ")};`;
-
-  return { guards, statements, check, verify };
+  return { guards, statements, ...storedChecks(stored) };
 }
 
-/**
- * The SQL as a file for the mariadb client (`mariadb db < file`, without
- * --force: the client then stops at the first error and the open transaction
- * is rolled back when it disconnects).
- */
+/** The SQL as a file for the mariadb client (see `sqlFile`). */
 export function areaCopySqlFile(plan: AreaCopyPlan, generatedAt: Date): string {
   const sql = areaCopySql(plan);
   const { input } = plan;
-  const compound = (statement: string) => `DELIMITER //\n${statement}//\nDELIMITER ;`;
-  return [
-    `-- ${input.name}: copy of "${input.source.roadmapName}" version ${input.source.version} scaled to ${input.area.name} (${input.area.code}).`,
-    `-- Generated ${generatedAt.toISOString()} by scripts/prisma/copy-national-to-area.ts: ${plan.copies.length} goals, ${sql.statements.length} inserts.`,
-    "-- Run with the mariadb client and without --force, so the first error stops the run and the transaction rolls back:",
-    "--   mariadb <database> < this-file.sql",
-    "-- Raises before writing if the org already has a roadmap with this name, and before committing if the stored rows don't match.",
-    "SET NAMES utf8mb4;",
-    ...sql.guards.map(compound),
-    "START TRANSACTION;",
-    ...sql.statements,
-    compound(sql.check),
-    "COMMIT;",
-    "-- Stored next to expected; every pair should match",
-    sql.verify,
-    "",
-  ].join("\n");
+  return sqlFile([
+    `${input.name}: copy of "${input.source.roadmapName}" version ${input.source.version} scaled to ${input.area.name} (${input.area.code}).`,
+    `Generated ${generatedAt.toISOString()} by scripts/prisma/copy-national-to-area.ts: ${plan.copies.length} goals, ${sql.statements.length} inserts.`,
+    "Raises before writing if the org already has a roadmap with this name, and before committing if the stored rows don't match.",
+  ], sql);
 }
 
 // --- Report -----------------------------------------------------------------
