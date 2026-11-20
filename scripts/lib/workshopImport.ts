@@ -5,7 +5,8 @@
  * (scripts/lib/planSql.ts), a matching undo file and a report for a human.
  *
  * What the data model gives (see the script's header for the reasoning):
- * - the marker is an ordinary TAG field, which /actions already filters on
+ * - the marker is an ordinary TAG field, which /actions already filters on; a row's
+ *   Transition Elements are further TAG fields, so the actions can be filtered by element
  * - the actions sit under a roadmap of their own in a DRAFT version, so nothing is
  *   visible to anyone but its editors until someone publishes it
  * - an action hangs on a goal through an Effect, which may lack a data series
@@ -67,18 +68,23 @@ export type ReviewRow = {
   comment: string;
   workshopGoal: string;
   goalIds: string[];
+  /** Transition Elements the row was matched to; each becomes a tag of its own */
+  elements: string[];
   include: boolean;
 };
 
+/** Columns are found by header, wherever they stand; columns not named here are ignored. */
 export const reviewHeaders = {
-  nr: "Nr",
-  area: "Område",
-  action: "Åtgärd",
-  comment: "Kommentar från workshopen",
-  workshopGoal: "Målbana enligt workshopen",
-  goalIds: "Mål-id",
-  include: "Ta med?",
+  nr: ["Nr"],
+  area: ["Område"],
+  action: ["Åtgärd"],
+  comment: ["Kommentar från workshopen"],
+  workshopGoal: ["Målbana enligt workshopen"],
+  goalIds: ["Mål-id"],
+  include: ["Ta med", "Ta med?"],
 } as const;
+/** Present only in files that have been matched against the Transition Element Framework. */
+export const elementHeader = "Transition Element";
 
 /** Excel and the like put a byte order mark first. */
 const stripBom = (text: string) => text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
@@ -115,12 +121,13 @@ export function parseDelimited(text: string): string[][] {
 /** The review file's rows, in file order. Throws on a missing column or a repeated Nr. */
 export function parseReview(text: string): ReviewRow[] {
   const [header, ...lines] = parseDelimited(text);
-  const column = (name: string) => {
-    const index = header.findIndex(cell => cell.trim() === name);
-    if (index < 0) throw new Error(`The review file lacks the column "${name}"`);
+  const column = (names: readonly string[]) => {
+    const index = header.findIndex(cell => names.includes(cell.trim()));
+    if (index < 0) throw new Error(`The review file lacks the column "${names[0]}"`);
     return index;
   };
-  const columns = Object.fromEntries(Object.entries(reviewHeaders).map(([key, name]) => [key, column(name)])) as Record<keyof typeof reviewHeaders, number>;
+  const columns = Object.fromEntries(Object.entries(reviewHeaders).map(([key, names]) => [key, column(names)])) as Record<keyof typeof reviewHeaders, number>;
+  const elementColumn = header.findIndex(cell => cell.trim() === elementHeader);
   const seen = new Set<string>();
   return lines.map(cells => {
     const value = (key: keyof typeof reviewHeaders) => (cells[columns[key]] ?? "").trim();
@@ -134,6 +141,8 @@ export function parseReview(text: string): ReviewRow[] {
       comment: value("comment"),
       workshopGoal: value("workshopGoal"),
       goalIds: value("goalIds").split(/[\s,]+/).filter(Boolean),
+      elements: [...new Set((cells[elementColumn] ?? "").split("|").map(element => element.trim()).filter(Boolean))],
+      // "ja" and an empty cell both mean include
       include: value("include").toLowerCase() !== "nej",
     };
   });
@@ -248,7 +257,7 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
     // Unknown ids are an error even on rows left out, so a typo never passes silently
     for (const id of row.goalIds) if (!goalsById.has(id)) throw new Error(`${row.nr}: the goal id ${id} is not in the goal export`);
     if (!row.action) skipped.push({ nr: row.nr, reason: "ingen åtgärd angiven" });
-    else if (!row.include) skipped.push({ nr: row.nr, reason: "Ta med? = nej" });
+    else if (!row.include) skipped.push({ nr: row.nr, reason: "Ta med = nej" });
     else if (options.onlyMatched && row.goalIds.length === 0) skipped.push({ nr: row.nr, reason: "ingen målbana (--only-matched)" });
     else if (row.action.length > NAME_MAX) throw new Error(`${row.nr}: the action name is longer than ${NAME_MAX} characters`);
     else return true;
@@ -282,6 +291,8 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
         { header: fieldHeaders.workshopGoal, value: row.workshopGoal, type: "SHORT" },
         ...proposed.map(goal => ({ header: fieldHeaders.proposedGoal, value: `${readableIndicator(goal)} (${goal.roadmapName})`, type: "SHORT" as const })),
         { header: fieldHeaders.nr, value: row.nr, type: "SHORT" },
+        // Last, so the other fields keep the ids they had before the elements were added
+        ...row.elements.map(element => ({ header: "TAG", value: element, type: "SHORT" as const })),
       ];
       return {
         id,
@@ -390,6 +401,8 @@ export function planToReport(plan: WorkshopPlan, heading: string[]): string {
   lines.push(`- Koppling till målbana: ${linkText[plan.options.link]}`);
   lines.push(`- Färdplanerna skapas som utkast (version 1, DRAFT)${plan.options.hidden ? " och dolda i listningar" : ""}; inget syns för andra än de som får redigera förrän någon publicerar.`);
   lines.push(`- Varje åtgärd får taggen "${plan.workshop.tag}" och fälten ${Object.values(fieldHeaders).map(header => `"${header}"`).join(", ")}; workshopens kommentar blir åtgärdens beskrivning.`);
+  const elementTags = plan.orgs[0]?.actions.flatMap(action => action.fields.slice(1).filter(field => field.header === "TAG").map(field => field.value)) ?? [];
+  if (elementTags.length > 0) lines.push(`- Åtgärder med ett Transition Element i granskningsfilen får det som ytterligare en tagg: ${elementTags.length} taggar per organisation, ${new Set(elementTags).size} olika element.`);
   if (plan.options.originOrgKey) lines.push(`- Övriga organisationers åtgärder pekar på ${plan.options.originOrgKey} som ursprung (origin_action_id).`);
   lines.push("");
   for (const orgPlan of plan.orgs) {

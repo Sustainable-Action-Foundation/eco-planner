@@ -5,7 +5,8 @@
  * other bulk imports (see scripts/lib/planSql.ts for the file's layout).
  *
  * Each org gets a roadmap of its own holding every included row as an action:
- * - marked with the tag "WS Viable Cities" (a TAG field, filterable at /actions?tag=…)
+ * - marked with the tag "WS Boden-Luleå" (a TAG field, filterable at /actions?tag=…), and with
+ *   one more tag per Transition Element the row was matched to, where the file has that column
  * - in a DRAFT version, so only the roadmap's editors see anything until it is published;
  *   roadmapless actions would have been public at once
  * - linked to a goal through an Effect without numbers, by default only where the org has
@@ -24,7 +25,9 @@
  *   --hidden                    also hide the roadmaps from listings
  *   --draft                     label the files as generated from an unreviewed file
  *
- * The review file: rows with "nej" in "Ta med?" and rows without an action are left out;
+ * The review file: columns are found by header, in any order, and other columns are ignored.
+ * Rows with "nej" in "Ta med" (or "Ta med?") and rows without an action are left out; "ja" and
+ * empty both include. "Transition Element" is optional, several are separated by "|".
  * "Mål-id" holds zero or more goal ids (comma separated) that must exist in the goal export.
  * The goal export is `mariadb --batch` output with the columns goal_id, name, indicator_parameter,
  * roadmap_id, roadmap_name, version, status, hidden.
@@ -40,7 +43,7 @@ import type { Workshop, WorkshopOrg } from "../lib/workshopImport";
 
 const workshop: Workshop = {
   key: "ws-viable-cities-boden-lulea-2026-03-11",
-  tag: "WS Viable Cities",
+  tag: "WS Boden-Luleå",
   roadmapName: org => `WS Viable Cities – workshop Boden och Luleå 2026-03-11 (${org.actor})`,
   roadmapDescription: "Åtgärdsförslag från den gemensamma Viable Cities-workshopen för Boden och Luleå den 11 mars 2026, grupperade efter område och den målbana varje åtgärd är tänkt att påverka. Åtgärderna är förslag från workshopen, inte beslutade åtgärder.",
   iterationDescription: "Importerad från workshopens sammanställning. Utkast tills någon har gått igenom och publicerat.",

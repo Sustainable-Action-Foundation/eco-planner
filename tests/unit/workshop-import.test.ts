@@ -38,6 +38,29 @@ test("the review file is read with its quotes, id lists and the include column",
   expect(parseGoalCatalogue(catalogue)[0]).toMatchObject({ name: null, indicatorParameter: "Key\\El\\Solkraft tak", version: 1, hidden: false });
 });
 
+test("columns are found by header: Martin's layout with Ta med first and the element columns reads the same", () => {
+  const reordered = String.fromCharCode(0xFEFF) + "Ta med;Nr;Område;Åtgärd;Transition Element;TE träffsäkerhet;TE motivering;Kommentar från workshopen;Målbana enligt workshopen;Föreslagen målbana i verktyget;Mål-id;Träffsäkerhet;Motivering;Förslag på ny indikator;Övriga kommentarer\r\n"
+    + "ja;A-01;Energi;Sol på tak;T-5A1-TE-8 Electricity from solar rooftops;säker;Solel på tak;\"Kräver vilja; och \"\"styrning\"\"\";Solkraft på tak;x;nat-sol;säker;;;\r\n"
+    + ";A-02;Energi;Två mål;T-1 Ett | T-2 Två | T-1 Ett;trolig;;;Solkraft på tak;x;nat-sol, nat-vatten;trolig;;;\r\n"
+    + ";A-03;Avfall;Nudging;;ingen;Inget element;;Minska avfall;;;ingen;;;\r\n"
+    + "NEJ;A-04;Avfall;Struken;;ingen;;;Minska avfall;;;ingen;;;\r\n"
+    + ";A-05;Energi;;;ingen;;;Utsläpp;;;ingen;;;\r\n";
+  const rows = parseReview(reordered);
+  // Apart from the elements, the rows equal those of the original layout
+  expect(rows.map(row => ({ ...row, elements: [] }))).toEqual(parseReview(review));
+  expect(rows.map(row => row.elements)).toEqual([["T-5A1-TE-8 Electricity from solar rooftops"], ["T-1 Ett", "T-2 Två"], [], [], []]);
+  expect(parseReview(review).every(row => row.elements.length === 0)).toBe(true);
+  expect(() => parseReview(reordered.replace("Ta med;", "Med;"))).toThrow(/Ta med/);
+
+  // Each element is one more TAG field after the workshop's own, and the other fields keep their ids
+  const withElements = planWorkshopImport(rows, parseGoalCatalogue(catalogue), workshop, [without], defaults).orgs[0].actions;
+  const withoutElements = plan().orgs[1].actions;
+  expect(withElements[1].fields.filter(field => field.header === "TAG").map(field => field.value)).toEqual(["WS Test", "T-1 Ett", "T-2 Två"]);
+  expect(withElements[2].fields).toEqual(withoutElements[2].fields);
+  expect(withElements[1].fields.slice(0, withoutElements[1].fields.length)).toEqual(withoutElements[1].fields);
+  expect(new Set(withElements[1].fields.map(field => field.id)).size).toBe(withElements[1].fields.length);
+});
+
 test("rows marked nej or without an action are left out, every org gets the rest", () => {
   const planned = plan();
   expect(planned.skipped.map(row => row.nr)).toEqual(["A-04", "A-05"]);
