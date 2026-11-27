@@ -44,7 +44,7 @@ if (!DATABASE_URL) throw new Error("DATABASE_URL is not defined");
 // A tunnelled production database also answers on 127.0.0.1, so the host name cannot tell
 // local from remote: --apply always needs the explicit backup flag, and the target is printed.
 const dbUrl = new URL(DATABASE_URL);
-const dbTarget = `${dbUrl.hostname}:${dbUrl.port || "3306"}${dbUrl.pathname}`;
+const dbTarget = `${dbUrl.hostname}:${dbUrl.port || "5432"}${dbUrl.pathname}`;
 // With --sql, stdout is the SQL file: everything for the human goes to stderr
 const say = (text: string) => { (emitSql ? process.stderr : process.stdout).write(text.endsWith("\n") ? text : `${text}\n`); };
 say(`${apply ? "APPLYING to" : "Dry run against"} ${dbTarget}`);
@@ -57,7 +57,7 @@ const prisma = new PrismaClient(makePostgresAdapter(DATABASE_URL));
 
 async function main() {
   // As text, so the guarded write can compare against exactly what was read
-  const rows = await prisma.$queryRaw<StoredRecipe[]>`SELECT \`id\`, CAST(\`recipe\` AS CHAR) AS \`raw\` FROM \`Recipes\``;
+  const rows = await prisma.$queryRaw<StoredRecipe[]>`SELECT "id", "recipe"::text AS "raw" FROM "Recipes"`;
 
   // The type guards explain every rejection with a dump of the object; the plan carries the reasons instead
   const warn = console.warn;
@@ -80,7 +80,8 @@ async function main() {
   let rewritten = 0;
   let skipped = 0;
   for (const rewrite of plan.rewrites) {
-    const affected = await prisma.$executeRaw`UPDATE \`Recipes\` SET \`recipe\` = ${rewrite.after} WHERE \`id\` = ${rewrite.id} AND \`recipe\` = ${rewrite.before}`;
+    // `json` has no equality operator: compare the column's text, which is what the scan read
+    const affected = await prisma.$executeRaw`UPDATE "Recipes" SET "recipe" = ${rewrite.after}::json WHERE "id" = ${rewrite.id} AND "recipe"::text = ${rewrite.before}`;
     if (affected === 1) rewritten++;
     else skipped++;
   }
