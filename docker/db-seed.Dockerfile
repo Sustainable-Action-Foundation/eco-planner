@@ -90,7 +90,7 @@ USER node
 RUN corepack prepare --activate
 
 ENTRYPOINT ["dumb-init", "--"]
-# db push (not migrate reset): the migrations chain predates the org rework until it
-# is leveled into 0_init after the production migration; push syncs the test database
-# straight from schema.prisma, which stays correct both before and after leveling.
+# db push (not migrate reset): push syncs the test database straight from schema.prisma, so a
+# schema change is testable before its migration is written. It leaves no migration history;
+# production instead runs `prisma migrate deploy` from this image (compose.prod.yaml).
 CMD ["sh", "-c", "yarn prisma db push --force-reset && yarn prisma db seed"]
