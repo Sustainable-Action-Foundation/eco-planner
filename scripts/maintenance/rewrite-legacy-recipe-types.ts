@@ -27,7 +27,7 @@ import "dotenv/config";
 // Standalone script: its own client (no next-only imports, no query-event logging), as @/lib/prisma builds it
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { PrismaClient } from "../../prisma/generated/client";
-import { makeMariaDBAdapter } from "@/lib/prisma/mariadb-adapter";
+import { makePostgresAdapter } from "@/lib/prisma/postgres-adapter";
 import { legacyTypePlanToReport, legacyTypePlanToSql, planLegacyTypeRewrites } from "../lib/legacyRecipeTypes";
 import type { StoredRecipe } from "../lib/legacyRecipeTypes";
 
@@ -53,7 +53,7 @@ if (apply && process.env.LEGACY_TYPES_I_HAVE_A_BACKUP !== "1") {
   process.exit(2);
 }
 
-const prisma = new PrismaClient(makeMariaDBAdapter(DATABASE_URL));
+const prisma = new PrismaClient(makePostgresAdapter(DATABASE_URL));
 
 async function main() {
   // As text, so the guarded write can compare against exactly what was read

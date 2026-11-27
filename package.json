@@ -68,7 +68,7 @@
     "@aws-sdk/client-s3": "^3.1156.0",
     "@aws-sdk/s3-request-presigner": "^3.1156.0",
     "@formatjs/intl-localematcher": "^0.8.14",
-    "@prisma/adapter-mariadb": "^7.10.1",
+    "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@tabler/icons-react": "^3.49.0",
     "@tiptap/core": "^3.32.0",
