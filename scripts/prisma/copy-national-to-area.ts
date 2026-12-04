@@ -38,16 +38,12 @@
  */
 import fs from "node:fs";
 import { prisma } from "@/lib/prisma";
-import { GoalListing, IterationStatus, RoadmapType } from "@/lib/prisma/generated";
-import { isISOIshDate } from "@/types/typeguards";
-import type { DateValues, GeoAreaRef } from "@/types";
+import type { GeoAreaRef } from "@/types";
 import { areaCopyCounts, areaCopyReport, areaCopySql, areaCopySqlFile, planAreaCopy } from "../lib/areaCopy";
-import type { StatisticsNotes } from "../lib/areaCopy";
-import type { NationalGoalSeed } from "../lib/leapCopyPlan";
+import { findSource, gatherStatistics, readSourceGoals } from "../lib/areaCopySource";
+import type { GatheredStatistics } from "../lib/areaCopySource";
 import { runPlanSql } from "../lib/runPlanSql";
-import { fetchStatistic, isNoRowsError, sleep } from "../lib/statisticsFetch";
-import { loadSnapshot, requiredStatistics } from "../lib/statisticsSnapshot";
-import type { SnapshotRequest, StatisticsSnapshot } from "../lib/statisticsSnapshot";
+import { requiredStatistics } from "../lib/statisticsSnapshot";
 import { seedT } from "./seed/i18n";
 
 function argValue(args: string[], flag: string): string | null {
@@ -59,74 +55,6 @@ function requiredArg(args: string[], flag: string): string {
   const value = argValue(args, flag);
   if (!value || value.startsWith("--")) throw new Error(`Missing ${flag} (see the usage at the top of scripts/prisma/copy-national-to-area.ts)`);
   return value;
-}
-
-/** A statistic the way a person would look it up: source, table and selection. */
-function requestLabel(request: SnapshotRequest): string {
-  if (request.kind === "curated") return `${request.source.dataset} ${request.source.tableId} (${request.key})`;
-  return `${request.dataset} ${request.tableId} ${request.selection.map(item => `${item.variableCode}=${item.valueCodes.join(",")}`).join(" ")}`;
-}
-
-type GatheredStatistics = { statistics: StatisticsSnapshot, notes: StatisticsNotes };
-
-/** The statistics the copy can ask for: live, falling back per series to the committed snapshot. */
-async function gatherStatistics(requests: SnapshotRequest[], offline: boolean): Promise<GatheredStatistics> {
-  const committed = loadSnapshot();
-  const statistics: StatisticsSnapshot = { fetchedAt: new Date().toISOString(), series: {}, errors: {} };
-  const notes: StatisticsNotes = { live: 0, fromSnapshot: [], snapshotDate: committed?.fetchedAt ?? null, noRows: [], failed: [], offline };
-
-  let done = 0;
-  for (const request of requests) {
-    const label = requestLabel(request);
-    let reason = "ögonblicksbilden saknar serien";
-    if (!offline) {
-      try {
-        statistics.series[request.key] = await fetchStatistic(request);
-        notes.live++;
-        reason = "";
-      }
-      catch (err) {
-        reason = err instanceof Error ? err.message : String(err);
-        if (isNoRowsError(err)) {
-          // An answer, not a failure: the area has none of what the table counts
-          statistics.series[request.key] = null;
-          notes.noRows.push(label);
-          reason = "";
-        }
-      }
-      await sleep(350);
-    }
-    if (reason) {
-      const saved = committed?.series[request.key];
-      if (saved && Object.keys(saved.values).length > 0) {
-        statistics.series[request.key] = saved;
-        notes.fromSnapshot.push({ label, reason: offline ? "--offline" : reason });
-      }
-      else {
-        statistics.series[request.key] = null;
-        statistics.errors[request.key] = reason;
-        notes.failed.push({ label, reason });
-      }
-    }
-    done++;
-    if (done % 25 === 0 || done === requests.length) console.error(`Statistik: ${done}/${requests.length} (${notes.live} direkt, ${notes.fromSnapshot.length} ur ögonblicksbilden, ${notes.noRows.length} utan rader, ${notes.failed.length} misslyckade)`);
-  }
-  return { statistics, notes };
-}
-
-/** The version to copy: the given version, or the roadmap's latest published one. */
-async function findSource(id: string) {
-  const select = {
-    id: true,
-    version: true,
-    status: true,
-    roadmap: { select: { id: true, name: true, type: true } },
-  } as const;
-  const iteration = await prisma.roadmapIterations.findUnique({ where: { id }, select })
-    ?? await prisma.roadmapIterations.findFirst({ where: { roadmap_id: id, status: IterationStatus.PUBLISHED }, orderBy: { version: "desc" }, select });
-  if (!iteration) throw new Error(`No version or roadmap with a published version has the id ${id}`);
-  if (iteration.roadmap.type !== RoadmapType.NATIONAL) throw new Error(`"${iteration.roadmap.name}" is not a national roadmap (${iteration.roadmap.type}); the scaling methods assume the source describes the nation`);
-  return iteration;
 }
 
 async function main() {
@@ -160,40 +88,8 @@ async function main() {
   if (taken) throw new Error(`"${org.name}" already has a roadmap named "${name}" (${taken.id}); refusing to make a second copy`);
   const area: GeoAreaRef = { code: geoArea.code, name: geoArea.name, type: geoArea.type };
 
-  const rows = await prisma.goals.findMany({
-    where: { roadmap_iteration_id: source.id },
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      indicator_parameter: true,
-      listing: true,
-      data_series: { select: { id: true, unit: true, values: { select: { timestamp: true, value: true } } } },
-    },
-    orderBy: [{ indicator_parameter: "asc" }, { id: "asc" }],
-  });
-  const goals: NationalGoalSeed[] = [];
-  const withoutSeries: NationalGoalSeed[] = [];
-  for (const row of rows) {
-    const dateValues: DateValues = {};
-    for (const record of row.data_series?.values ?? []) {
-      const date = record.timestamp.toISOString();
-      if (!isISOIshDate(date)) throw new Error(`Goal ${row.id} has a value dated ${date}`);
-      dateValues[date] = record.value;
-    }
-    const goal: NationalGoalSeed = {
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      indicatorParameter: row.indicator_parameter,
-      listing: row.listing ?? GoalListing.LISTED,
-      unit: row.data_series ? row.data_series.unit : null,
-      dataSeriesId: row.data_series?.id ?? "",
-      dateValues,
-    };
-    (row.data_series ? goals : withoutSeries).push(goal);
-  }
-  console.error(`${source.roadmap.name} version ${source.version}: ${rows.length} mål → ${area.name} (${area.code}), ägs av ${org.name}`);
+  const { goals, withoutSeries, count: goalCount } = await readSourceGoals(source.id);
+  console.error(`${source.roadmap.name} version ${source.version}: ${goalCount} mål → ${area.name} (${area.code}), ägs av ${org.name}`);
 
   const t = await seedT();
   let gathered: GatheredStatistics;
@@ -208,7 +104,7 @@ async function main() {
   }
 
   const plan = await planAreaCopy(t, {
-    source: { roadmapId: source.roadmap.id, roadmapName: source.roadmap.name, iterationId: source.id, version: source.version, goalCount: rows.length },
+    source: { roadmapId: source.roadmap.id, roadmapName: source.roadmap.name, iterationId: source.id, version: source.version, goalCount },
     area,
     orgId,
     authorId,

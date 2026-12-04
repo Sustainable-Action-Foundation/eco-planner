@@ -1,8 +1,8 @@
 /**
  * Turns the reviewed action list from the Boden–Luleå workshop (2026-03-11, Viable Cities)
- * into a SQL plan, its undo and a report. Reads two files and writes three; it never
- * connects to a database. A human runs the SQL on the target after a backup, as for the
- * other bulk imports (see scripts/lib/planSql.ts for the file's layout).
+ * into a SQL plan, its undo and a report. Reads two files and writes three; without
+ * --scale-goals it never connects to a database. A human runs the SQL on the target after
+ * a backup, as for the other bulk imports (see scripts/lib/planSql.ts for the file's layout).
  *
  * Each org gets a roadmap of its own holding every included row as an action:
  * - marked with the tag "WS Boden-Luleå" (a TAG field, filterable at /actions?tag=…), and with
@@ -24,10 +24,21 @@
  *   --origin <org>              the other orgs' actions point at this org's as their origin (origin_action_id)
  *   --hidden                    also hide the roadmaps from listings
  *   --draft                     label the files as generated from an unreviewed file
+ *   --author <org>=<user id>    the user the org's roadmap and its version are attributed to (repeatable)
+ *   --scale-goals <author id>   put scaled copies of the matched national goals into each org's new roadmap and
+ *                               land the effects there (implies --link own against that roadmap only). Reads the
+ *                               national goals from DATABASE_URL, which must be a copy of the target, and fetches
+ *                               statistics; run with `--conditions=react-server` like copy-national-to-area.ts.
+ *                               The id is the author of the copies where the org has no --author.
+ *   --statistics <dir>          with --scale-goals: keeps each org's fetched statistics in the directory and
+ *                               reads them from it when they exist
+ *   --intensive-as-is           with --scale-goals: as for copy-national-to-area.ts
  *
  * The review file: columns are found by header, in any order, and other columns are ignored.
  * Rows with "nej" in "Ta med" (or "Ta med?") and rows without an action are left out; "ja" and
  * empty both include. "Transition Element" is optional, several are separated by "|".
+ * Also optional: "Taggar" (further tags, "|" between them), "Effekt" ("nej" keeps the row's
+ * goals as proposals only) and any number of columns named "Fält: <rubrik>", each a field.
  * "Mål-id" holds zero or more goal ids (comma separated) that must exist in the goal export.
  * The goal export is `mariadb --batch` output with the columns goal_id, name, indicator_parameter,
  * roadmap_id, roadmap_name, version, status, hidden.
@@ -38,8 +49,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { sqlFile } from "../lib/planSql";
-import { GoalLink, parseGoalCatalogue, parseReview, planToReport, planToSql, planToUndoSql, planWorkshopImport } from "../lib/workshopImport";
-import type { Workshop, WorkshopOrg } from "../lib/workshopImport";
+import { GoalLink, parseGoalCatalogue, parseReview, planToReport, planToSql, planToUndoSql, planWorkshopImport, workshopRoadmapIds } from "../lib/workshopImport";
+import type { CatalogueGoal, GoalCopies, ReviewRow, Workshop, WorkshopOrg } from "../lib/workshopImport";
 
 const workshop: Workshop = {
   key: "ws-viable-cities-boden-lulea-2026-03-11",
@@ -73,7 +84,72 @@ const orgs: WorkshopOrg[] = [
   },
 ];
 
-function main() {
+type ScaleOptions = { authorId: string, statisticsDir: string | null, intensiveAsIs: boolean };
+
+/**
+ * Scaled copies of the national goals the included rows are matched to, one set per
+ * org, planned into the roadmap the import creates for it. Returns the copies' rows
+ * for the import's transaction, the copies as catalogue goals, and a report per org.
+ */
+async function planGoalCopies(rows: ReviewRow[], catalogue: CatalogueGoal[], chosen: WorkshopOrg[], scale: ScaleOptions) {
+  // Loaded here so that the plain import stays free of the database and the app's code
+  const [{ prisma }, areaCopy, source, { requiredStatistics }, { seedT }, fs] = await Promise.all([
+    import("@/lib/prisma"), import("../lib/areaCopy"), import("../lib/areaCopySource"), import("../lib/statisticsSnapshot"), import("./seed/i18n"), import("node:fs"),
+  ]);
+  const wanted = new Set(rows.filter(row => row.include && row.action && row.effects).flatMap(row => row.goalIds));
+  const byId = new Map(catalogue.map(goal => [goal.id, goal]));
+  const roadmapIds = new Set([...wanted].map(id => byId.get(id)?.roadmapId));
+  if (roadmapIds.size !== 1 || roadmapIds.has(undefined)) throw new Error("--scale-goals needs every matched goal to be in the goal export and in one and the same national roadmap");
+  const version = await source.findSource([...roadmapIds][0]!);
+  const { goals, count } = await source.readSourceGoals(version.id);
+  const missing = [...wanted].filter(id => !goals.some(goal => goal.id === id));
+  if (missing.length > 0) throw new Error(`Matched goals that are not in "${version.roadmap.name}" version ${version.version} of DATABASE_URL, or lack a series: ${missing.join(", ")}`);
+
+  const t = await seedT();
+  const copies: GoalCopies = new Map();
+  const planned: CatalogueGoal[] = [];
+  const reports = new Map<string, string>();
+  for (const org of chosen) {
+    const geoArea = await prisma.geoAreas.findUnique({ where: { code: org.geoAreaCode }, select: { code: true, name: true, type: true } });
+    if (!geoArea) throw new Error(`No geo area has the code ${org.geoAreaCode}`);
+    const selected = goals.filter(goal => wanted.has(goal.id));
+    const statisticsFile = scale.statisticsDir ? path.join(scale.statisticsDir, `statistics-${org.key}.json`) : null;
+    let gathered: Awaited<ReturnType<typeof source.gatherStatistics>>;
+    if (statisticsFile && fs.existsSync(statisticsFile)) gathered = JSON.parse(fs.readFileSync(statisticsFile, "utf8"));
+    else {
+      gathered = await source.gatherStatistics(requiredStatistics(t, selected.map(goal => goal.indicatorParameter), [geoArea], { copiesOnly: true }), false);
+      if (statisticsFile) fs.writeFileSync(statisticsFile, JSON.stringify(gathered) + "\n");
+    }
+    const ids = workshopRoadmapIds(workshop, org);
+    const name = workshop.roadmapName(org);
+    const plan = await areaCopy.planAreaCopy(t, {
+      source: { roadmapId: version.roadmap.id, roadmapName: version.roadmap.name, iterationId: version.id, version: version.version, goalCount: count },
+      area: geoArea,
+      orgId: org.id,
+      authorId: org.authorId ?? scale.authorId,
+      name,
+      linkParent: false,
+      goals,
+      only: wanted,
+      into: { roadmapId: ids.roadmapId, iterationId: ids.iterationId },
+    }, gathered.statistics, { intensiveAsIs: scale.intensiveAsIs });
+    if (plan.skipped.length > 0) throw new Error(`${org.name}: no scaling method worked for ${plan.skipped.map(skip => skip.goal.indicatorParameter).join(", ")}`);
+    copies.set(org.key, {
+      goalIds: plan.copies.map(copy => copy.id),
+      guards: [areaCopy.areaCopySourceGuard(plan)],
+      statements: areaCopy.areaCopyGoalStatements(plan),
+      stored: areaCopy.areaCopyStored(plan, `${org.key}_`),
+      undo: areaCopy.areaCopyUndoStatements(plan),
+    });
+    planned.push(...plan.copies.map((copy): CatalogueGoal => ({ id: copy.id, name: copy.source.name, indicatorParameter: copy.source.indicatorParameter, roadmapId: ids.roadmapId, roadmapName: name, version: 1, status: "DRAFT", hidden: false, planned: true })));
+    reports.set(org.key, areaCopy.areaCopyReport(plan, gathered.notes));
+    // The copies are the only goals the effects may land on
+    org.goalRoadmapIds = [ids.roadmapId];
+  }
+  return { copies, planned, reports };
+}
+
+async function main() {
   const args = process.argv.slice(2);
   const values = (flag: string) => args.flatMap((arg, index) => arg === flag ? [args[index + 1] ?? ""] : []);
   const value = (flag: string) => values(flag).at(-1);
@@ -97,13 +173,24 @@ function main() {
     if (!org || !roadmapId) throw new Error(`Bad --goal-roadmap ${pair}`);
     org.goalRoadmapIds.push(roadmapId);
   }
+  for (const pair of values("--author")) {
+    const [key, userId] = pair.split("=");
+    const org = chosen.find(candidate => candidate.key === key);
+    if (!org || !userId) throw new Error(`Bad --author ${pair}`);
+    org.authorId = userId;
+  }
 
   const reviewPath = required("--review");
   const goalsPath = required("--goals");
   const outDir = required("--out");
+  const rows = parseReview(readFileSync(reviewPath, "utf8"));
+  const catalogue = parseGoalCatalogue(readFileSync(goalsPath, "utf8"));
+  const scaleAuthor = value("--scale-goals");
+  if (scaleAuthor && link !== GoalLink.Own) throw new Error("--scale-goals lands the effects on the copies, which is --link own");
+  const scaled = scaleAuthor ? await planGoalCopies(rows, catalogue, chosen, { authorId: scaleAuthor, statisticsDir: value("--statistics") ?? null, intensiveAsIs: args.includes("--intensive-as-is") }) : null;
   const plan = planWorkshopImport(
-    parseReview(readFileSync(reviewPath, "utf8")),
-    parseGoalCatalogue(readFileSync(goalsPath, "utf8")),
+    rows,
+    [...catalogue, ...scaled?.planned ?? []],
     workshop,
     chosen,
     { link, onlyMatched: args.includes("--only-matched"), hidden: args.includes("--hidden"), originOrgKey: value("--origin") ?? null },
@@ -113,12 +200,13 @@ function main() {
   const header = [
     ...(draft ? ["UTKAST: genererad från en ogranskad granskningsfil. Kör inte mot produktion."] : []),
     `Import av workshopens åtgärder (${workshop.tag}) för ${plan.orgs.map(orgPlan => orgPlan.org.name).join(" och ")}.`,
-    `Källa: ${path.basename(reviewPath)} och ${path.basename(goalsPath)}; genererad ${new Date().toISOString().slice(0, 10)} med ${["--link", link.toLowerCase(), ...args.filter(arg => ["--only-matched", "--hidden"].includes(arg)), ...values("--goal-roadmap").flatMap(pair => ["--goal-roadmap", pair]), ...values("--origin").flatMap(key => ["--origin", key])].join(" ")}.`,
+    `Källa: ${path.basename(reviewPath)} och ${path.basename(goalsPath)}; genererad ${new Date().toISOString().slice(0, 10)} med ${["--link", link.toLowerCase(), ...args.filter(arg => ["--only-matched", "--hidden"].includes(arg)), ...values("--goal-roadmap").flatMap(pair => ["--goal-roadmap", pair]), ...values("--origin").flatMap(key => ["--origin", key]), ...values("--author").flatMap(pair => ["--author", pair]), ...(scaleAuthor ? ["--scale-goals", scaleAuthor] : []), ...(args.includes("--intensive-as-is") ? ["--intensive-as-is"] : [])].join(" ")}.`,
   ];
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(path.join(outDir, "import-plan.sql"), sqlFile([...header, "Ta en backup först. Ångra med import-undo.sql."], planToSql(plan)));
-  writeFileSync(path.join(outDir, "import-undo.sql"), sqlFile([...header, "Tar bort exakt det som import-plan.sql skapade, på id."], planToUndoSql(plan)));
+  writeFileSync(path.join(outDir, "import-plan.sql"), sqlFile([...header, "Ta en backup först. Ångra med import-undo.sql."], planToSql(plan, scaled?.copies)));
+  writeFileSync(path.join(outDir, "import-undo.sql"), sqlFile([...header, "Tar bort exakt det som import-plan.sql skapade, på id."], planToUndoSql(plan, scaled?.copies)));
   writeFileSync(path.join(outDir, "import-report.md"), planToReport(plan, header.map(line => `${line}  `)));
+  for (const [key, report] of scaled?.reports ?? []) writeFileSync(path.join(outDir, `import-goals-${key}.md`), report);
 
   for (const orgPlan of plan.orgs) {
     console.error(`${orgPlan.org.name}: ${orgPlan.actions.length} åtgärder, ${orgPlan.actions.reduce((sum, action) => sum + action.effects.length, 0)} effekter`);
@@ -126,10 +214,10 @@ function main() {
   console.error(`${plan.skipped.length} rader utelämnade, ${plan.warnings.length} varningar; se ${path.join(outDir, "import-report.md")}`);
 }
 
-try {
-  main();
-}
-catch (err) {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-}
+// Fail loudly, and end the process: with --scale-goals a database pool is open
+main()
+  .then(() => process.exit(0))
+  .catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });

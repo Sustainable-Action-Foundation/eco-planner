@@ -49,6 +49,16 @@ export type AreaCopyInput = {
    */
   linkParent?: boolean;
   goals: NationalGoalSeed[];
+  /**
+   * Ids of the goals to copy; the rest of `goals` are only there for the copies'
+   * recipes to read. Everything is copied when absent.
+   */
+  only?: Set<string>;
+  /**
+   * A roadmap version that exists, or is created by the same transaction, to put
+   * the copies in instead of a roadmap of their own (see `areaCopyGoalStatements`).
+   */
+  into?: { roadmapId: string, iterationId: string };
 };
 
 export type CopySeries = SeriesRow;
@@ -134,6 +144,7 @@ export async function planAreaCopy(t: TFunction, input: AreaCopyInput, statistic
   const copies: CopiedGoal[] = [];
   const skipped: AreaCopyPlan["skipped"] = [];
   for (const goal of input.goals) {
+    if (input.only && !input.only.has(goal.id)) continue;
     const { planned, failures } = await planCopy(t, goal, area, statistics, registry, getSeries, options);
     if (!planned) { skipped.push({ goal, failures }); continue; }
     const unit = storedUnit(goal, planned);
@@ -154,13 +165,13 @@ export async function planAreaCopy(t: TFunction, input: AreaCopyInput, statistic
     input,
     accessControl: { id: randomUUID(), sharing: Sharing.PUBLIC },
     roadmap: {
-      id: randomUUID(),
+      id: input.into?.roadmapId ?? randomUUID(),
       description: richText(`Färdplan för ${area.name} med utgångspunkt i det nationella scenariot ${source.roadmapName}: varje målbana är skalad till ${area.name} utifrån lokal statistik, scenariots skalningsregler eller befolkning.`),
       actor: area.name,
       type: area.type === "MUNICIPALITY" ? RoadmapType.MUNICIPAL : area.type === "COUNTY" ? RoadmapType.REGIONAL : RoadmapType.NATIONAL,
     },
     iteration: {
-      id: randomUUID(),
+      id: input.into?.iterationId ?? randomUUID(),
       version: 1,
       targetVersion: input.linkParent === false ? null : source.version,
       description: richText(`Kopia av ${source.roadmapName} version ${source.version}, skalad till ${area.name}.`),
@@ -205,32 +216,19 @@ export function areaCopyCounts(plan: AreaCopyPlan): AreaCopyCounts {
 
 export type AreaCopySql = PlanSql;
 
-/** The plan as SQL. Statement order follows the foreign keys: recipes, series, values, source links, goals. */
-export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
-  const { input, roadmap, iteration, accessControl } = plan;
-  const org = sqlString(input.orgId);
-  const author = sqlString(input.authorId);
-  const counts = areaCopyCounts(plan);
-  const newGoals = `FROM \`Goals\` g WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`;
+/** Raises when the source version no longer holds the goals the plan was made from. */
+export function areaCopySourceGuard(plan: AreaCopyPlan): string {
+  const { source } = plan.input;
+  return raiseIf(
+    `(SELECT COUNT(*) FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${sqlString(source.iterationId)}) <> ${source.goalCount}`,
+    "The source version's goals changed since this file was generated; nothing written",
+  );
+}
 
-  const guards = [
-    raiseIf(
-      `(SELECT COUNT(*) FROM \`Roadmaps\` r JOIN \`AccessControls\` a ON a.\`id\` = r.\`access_control_id\` WHERE a.\`org_id\` = ${org} AND r.\`name\` = ${sqlString(input.name)}) > 0`,
-      "The org already has a roadmap with this name; nothing written",
-    ),
-    raiseIf(
-      `(SELECT COUNT(*) FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${sqlString(input.source.iterationId)}) <> ${input.source.goalCount}`,
-      "The source version's goals changed since this file was generated; nothing written",
-    ),
-  ];
-
-  const statements: string[] = [
-    `INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(accessControl.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${org}, ${sqlString(accessControl.sharing)});`,
-    `INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`parent_roadmap_id\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(roadmap.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${sqlString(input.name)}, ${sqlString(roadmap.description)}, ${sqlString(roadmap.type)}, ${sqlString(roadmap.actor)}, ${sqlString(input.area.code)}, ${sqlString(input.linkParent === false ? null : input.source.roadmapId)}, ${author}, ${sqlString(accessControl.id)});`,
-    `INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`target_version\`, \`status\`, \`published_at\`) VALUES (${sqlString(iteration.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${author}, ${sqlString(iteration.description)}, ${sqlString(roadmap.id)}, ${iteration.version}, ${iteration.targetVersion ?? "NULL"}, ${sqlString(iteration.status)}, UTC_TIMESTAMP(3));`,
-  ];
-
-  statements.push(...seriesStatements(planSeries(plan), input.orgId, input.authorId));
+/** The copies' rows without a roadmap around them, in the order the foreign keys need: recipes, series, values, source links, goals. */
+export function areaCopyGoalStatements(plan: AreaCopyPlan): string[] {
+  const { input, iteration } = plan;
+  const statements = seriesStatements(planSeries(plan), input.orgId, input.authorId);
   for (const copy of plan.copies) {
     const goal = copy.source;
     statements.push(goalStatement({
@@ -246,8 +244,18 @@ export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
       historicalId: copy.historical?.id ?? null,
     }));
   }
+  return statements;
+}
 
-  // Stored next to expected, column pairs: goals, goals with a series produced by a recipe, listing, values, links to the source
+/**
+ * What the version holds once the copies are stored, as named counts (prefixed, so
+ * several copies can be checked by one statement): goals, goals with a series
+ * produced by a recipe, listing, values, links to the source.
+ */
+export function areaCopyStored(plan: AreaCopyPlan, prefix = ""): StoredCount[] {
+  const { input, iteration } = plan;
+  const counts = areaCopyCounts(plan);
+  const newGoals = `FROM \`Goals\` g WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`;
   const stored: StoredCount[] = [
     ["goals", `SELECT COUNT(*) ${newGoals}`, counts.goals],
     ["goals_with_series_and_recipe", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`data_series_id\` JOIN \`Recipes\` r ON r.\`id\` = d.\`recipe_used_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, counts.goals],
@@ -258,7 +266,49 @@ export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
     ["goals_with_baseline", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`baseline_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, counts.goals],
     ["goals_with_history", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`historical_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, plan.copies.filter(copy => copy.historical).length],
   ];
-  return { guards, statements, ...storedChecks(stored) };
+  return stored.map(([name, query, expected]) => [`${prefix}${name}`, query, expected]);
+}
+
+/**
+ * Deletes exactly the rows `areaCopyGoalStatements` stored, by id and in reverse
+ * order. For the caller's undo; it is the caller that checks nothing else hangs
+ * on the goals (effects, comments) before running it.
+ */
+export function areaCopyUndoStatements(plan: AreaCopyPlan): string[] {
+  const series = planSeries(plan);
+  const ids = (values: string[]) => values.length > 0 ? values.map(sqlString).join(", ") : "NULL";
+  return [
+    `DELETE FROM \`Goals\` WHERE \`id\` IN (${ids(plan.copies.map(copy => copy.id))});`,
+    `DELETE FROM \`_source_data_series\` WHERE \`B\` IN (${ids(series.map(row => row.recipeId))});`,
+    `DELETE FROM \`DateRecords\` WHERE \`data_series_id\` IN (${ids(series.map(row => row.id))});`,
+    `DELETE FROM \`DataSeries\` WHERE \`id\` IN (${ids(series.map(row => row.id))});`,
+    `DELETE FROM \`Recipes\` WHERE \`id\` IN (${ids(series.map(row => row.recipeId))});`,
+  ];
+}
+
+/** The plan as SQL: a roadmap of its own with one version, and the copies in it. */
+export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
+  const { input, roadmap, iteration, accessControl } = plan;
+  if (input.into) throw new Error("A copy into an existing version has no SQL of its own; its statements belong to the transaction that owns the version");
+  const org = sqlString(input.orgId);
+  const author = sqlString(input.authorId);
+
+  const guards = [
+    raiseIf(
+      `(SELECT COUNT(*) FROM \`Roadmaps\` r JOIN \`AccessControls\` a ON a.\`id\` = r.\`access_control_id\` WHERE a.\`org_id\` = ${org} AND r.\`name\` = ${sqlString(input.name)}) > 0`,
+      "The org already has a roadmap with this name; nothing written",
+    ),
+    areaCopySourceGuard(plan),
+  ];
+
+  const statements: string[] = [
+    `INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(accessControl.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${org}, ${sqlString(accessControl.sharing)});`,
+    `INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`parent_roadmap_id\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(roadmap.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${sqlString(input.name)}, ${sqlString(roadmap.description)}, ${sqlString(roadmap.type)}, ${sqlString(roadmap.actor)}, ${sqlString(input.area.code)}, ${sqlString(input.linkParent === false ? null : input.source.roadmapId)}, ${author}, ${sqlString(accessControl.id)});`,
+    `INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`target_version\`, \`status\`, \`published_at\`) VALUES (${sqlString(iteration.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${author}, ${sqlString(iteration.description)}, ${sqlString(roadmap.id)}, ${iteration.version}, ${iteration.targetVersion ?? "NULL"}, ${sqlString(iteration.status)}, UTC_TIMESTAMP(3));`,
+    ...areaCopyGoalStatements(plan),
+  ];
+
+  return { guards, statements, ...storedChecks(areaCopyStored(plan)) };
 }
 
 /** The SQL as a file for the mariadb client (see `sqlFile`). */

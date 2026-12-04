@@ -1,6 +1,6 @@
 import { expect, test } from "playwright/test";
 import { GoalLink, parseGoalCatalogue, parseReview, planToSql, planToUndoSql, planWorkshopImport } from "../../scripts/lib/workshopImport";
-import type { PlanOptions, Workshop, WorkshopOrg } from "../../scripts/lib/workshopImport";
+import type { CatalogueGoal, GoalCopies, PlanOptions, Workshop, WorkshopOrg } from "../../scripts/lib/workshopImport";
 
 /*
  * The workshop import planner on a hand-made review file and goal export: which rows
@@ -115,4 +115,54 @@ test("the plan is stable, guarded against a second run, and the undo names the s
   }
   // Copies are deleted before their origins
   expect(undo.statements.findIndex(statement => statement.includes(planned.orgs[1].actions[0].id))).toBeLessThan(undo.statements.findIndex(statement => statement.includes(planned.orgs[0].actions[0].id)));
+});
+
+test("optional columns give more tags and fields, and can keep a row's goals as proposals", () => {
+  const extended = String.fromCharCode(0xFEFF) + "Nr;Område;Åtgärd;Kommentar från workshopen;Målbana enligt workshopen;Mål-id;Ta med;Effekt;Taggar;Fält: Workshopens formulering;Fält: Möjlig datakälla\r\n"
+    + "A-01;Energi;Installera solel på tak;;Solkraft på tak;nat-sol;ja;ja;Omformulerad;Sol på tak;STEM EN0123\r\n"
+    + "A-02;Energi;Svag;;Solkraft på tak;nat-sol;;nej;Svag koppling | Omformulerad | Svag koppling;;\r\n";
+  const rows = parseReview(extended);
+  expect(rows.map(row => row.effects)).toEqual([true, false]);
+  expect(rows[1].tags).toEqual(["Svag koppling", "Omformulerad"]);
+  expect(rows[0].fields).toEqual([{ header: "Workshopens formulering", value: "Sol på tak" }, { header: "Möjlig datakälla", value: "STEM EN0123" }]);
+  expect(rows[1].fields).toEqual([]);
+  // A file without the columns reads as before: effects allowed, nothing extra
+  expect(parseReview(review).every(row => row.effects && row.tags.length === 0 && row.fields.length === 0)).toBe(true);
+
+  const [strong, weak] = planWorkshopImport(rows, parseGoalCatalogue(catalogue), workshop, [withGoals], defaults).orgs[0].actions;
+  expect(strong.effects.map(goal => goal.id)).toEqual(["own-sol"]);
+  expect(strong.fields.filter(field => field.header === "TAG").map(field => field.value)).toEqual(["WS Test", "Omformulerad"]);
+  expect(strong.fields.find(field => field.header === "Workshopens formulering")).toMatchObject({ value: "Sol på tak", type: "SHORT" });
+  // The weak row keeps its goal as a field, although the org has a goal the effect could have landed on
+  expect(weak.effects).toEqual([]);
+  expect(weak.proposed.map(goal => goal.id)).toEqual(["nat-sol"]);
+  expect(weak.fields.filter(field => field.header === "TAG").map(field => field.value)).toEqual(["WS Test", "Svag koppling", "Omformulerad"]);
+});
+
+test("goal copies are stored between the version and the effects, and undone with the import", () => {
+  const org: WorkshopOrg = { ...without, goalRoadmapIds: ["ws"], authorId: "user-1" };
+  const copy: CatalogueGoal = { id: "copy-sol", name: null, indicatorParameter: "Key\\El\\Solkraft tak", roadmapId: "ws", roadmapName: "WS (B)", version: 1, status: "DRAFT", hidden: false, planned: true };
+  const planned = planWorkshopImport(parseReview(review), [...parseGoalCatalogue(catalogue), copy], workshop, [org], defaults);
+  expect(planned.orgs[0].actions[0].effects).toEqual([copy]);
+
+  const copies: GoalCopies = new Map([["b", { goalIds: ["copy-sol"], guards: ["GUARD"], statements: ["INSERT GOAL COPY;"], stored: [["b_goals", "SELECT 1", 1]], undo: ["DELETE GOAL COPY;"] }]]);
+  const sql = planToSql(planned, copies);
+  const at = (start: string) => sql.statements.findIndex(statement => statement.startsWith(start));
+  expect(at("INSERT INTO `RoadmapIterations`")).toBeLessThan(at("INSERT GOAL COPY"));
+  expect(at("INSERT GOAL COPY")).toBeLessThan(at("INSERT INTO `Effects`"));
+  expect(sql.guards).toContain("GUARD");
+  // A goal the transaction itself creates is not asked for before it starts
+  expect(sql.guards.some(guard => guard.includes("copy-sol"))).toBe(false);
+  expect(sql.verify).toContain("b_goals");
+  // The roadmap and its version are attributed to the org's author, who must exist
+  expect(sql.statements[at("INSERT INTO `Roadmaps`")]).toContain("'user-1'");
+  expect(sql.guards.some(guard => guard.includes("`Users`") && guard.includes("user-1"))).toBe(true);
+
+  const undo = planToUndoSql(planned, copies);
+  const undoAt = (start: string) => undo.statements.findIndex(statement => statement.startsWith(start));
+  expect(undoAt("DELETE FROM `Effects`")).toBeLessThan(undoAt("DELETE GOAL COPY"));
+  expect(undoAt("DELETE GOAL COPY")).toBeLessThan(undoAt("DELETE FROM `RoadmapIterations`"));
+  // The copies are the import's own; any other goal in the version stops the undo
+  expect(undo.guards[0]).toContain("NOT IN ('copy-sol')");
+  expect(undo.verify).toContain("b_goals");
 });

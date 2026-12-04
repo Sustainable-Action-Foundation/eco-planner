@@ -1,5 +1,5 @@
 import { expect, test } from "playwright/test";
-import { areaCopyCounts, areaCopyReport, areaCopySql, areaCopySqlFile, planAreaCopy, richText } from "../../scripts/lib/areaCopy";
+import { areaCopyCounts, areaCopyGoalStatements, areaCopyReport, areaCopySql, areaCopySqlFile, areaCopyStored, areaCopyUndoStatements, planAreaCopy, richText } from "../../scripts/lib/areaCopy";
 import type { AreaCopyInput } from "../../scripts/lib/areaCopy";
 import { CopyMethod } from "../../scripts/lib/leapCopyPlan";
 import type { NationalGoalSeed } from "../../scripts/lib/leapCopyPlan";
@@ -202,6 +202,39 @@ test.describe("areaCopySql", () => {
     const plan = await planAreaCopy(t, input, statistics);
     plan.copies[0].series.dateValues["2022-01-01T00:00:00.000Z"] = Number.NaN;
     expect(() => areaCopySql(plan)).toThrow("non-finite");
+  });
+});
+
+test.describe("a copy of some goals into a version that exists", () => {
+  test("only the chosen goals are copied, into the given version, without a roadmap of their own", async () => {
+    const into = { roadmapId: "ws-roadmap", iterationId: "ws-version" };
+    const plan = await planAreaCopy(t, { ...input, only: new Set([electric.id, other.id]), into }, statistics);
+    expect(plan.copies.map(copy => copy.source.id)).toEqual([electric.id, other.id]);
+    expect(plan.iteration.id).toBe("ws-version");
+    expect(plan.roadmap.id).toBe("ws-roadmap");
+
+    const statements = areaCopyGoalStatements(plan);
+    expect(statements.some(statement => /INSERT INTO `(AccessControls|Roadmaps|RoadmapIterations)`/.test(statement))).toBe(false);
+    const goals = statements.filter(statement => statement.startsWith("INSERT INTO `Goals`"));
+    expect(goals).toHaveLength(2);
+    expect(goals.every(statement => statement.includes("'ws-version'"))).toBe(true);
+    // The rest of the scenario is there for the recipes to read, not to be copied
+    expect(statements.some(statement => statement.includes("Kärnbränsle"))).toBe(false);
+    // A roadmap of its own is what areaCopySql writes, so it refuses this plan
+    expect(() => areaCopySql(plan)).toThrow(/existing version/);
+
+    expect(areaCopyStored(plan, "a_").find(([name]) => name === "a_goals")?.[2]).toBe(2);
+    // The undo names every stored goal, series and recipe, goals first
+    const undo = areaCopyUndoStatements(plan);
+    expect(undo[0].startsWith("DELETE FROM `Goals`")).toBe(true);
+    for (const copy of plan.copies) {
+      expect(undo[0]).toContain(copy.id);
+      for (const series of [copy.series, copy.baseline, ...(copy.historical ? [copy.historical] : [])]) {
+        expect(undo.some(statement => statement.startsWith("DELETE FROM `DataSeries`") && statement.includes(series.id))).toBe(true);
+        expect(undo.some(statement => statement.startsWith("DELETE FROM `Recipes`") && statement.includes(series.recipeId))).toBe(true);
+      }
+    }
+    for (const external of plan.externals) expect(undo.some(statement => statement.startsWith("DELETE FROM `DataSeries`") && statement.includes(external.id))).toBe(true);
   });
 });
 

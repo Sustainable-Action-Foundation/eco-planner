@@ -38,6 +38,8 @@ export type WorkshopOrg = {
   editorGroup: string | null;
   /** Roadmaps of the org whose goals actions may hang on */
   goalRoadmapIds: string[];
+  /** The user the new roadmap and its version are attributed to, if anyone (authorship gives no access of its own) */
+  authorId?: string | null;
 };
 
 export type Workshop = {
@@ -59,6 +61,8 @@ export type CatalogueGoal = {
   version: number;
   status: string;
   hidden: boolean;
+  /** Not in the database yet: created by the same transaction as the import (a scaled copy, see `GoalCopies`) */
+  planned?: boolean;
 };
 
 export type ReviewRow = {
@@ -70,6 +74,12 @@ export type ReviewRow = {
   goalIds: string[];
   /** Transition Elements the row was matched to; each becomes a tag of its own */
   elements: string[];
+  /** Further tags of the row, from the optional column "Taggar" */
+  tags: string[];
+  /** Further fields of the row, from the optional columns named "Fält: <rubrik>"; empty cells give no field */
+  fields: { header: string, value: string }[];
+  /** False when the optional column "Effekt" says "nej": the row's goals are then only written as proposals */
+  effects: boolean;
   include: boolean;
 };
 
@@ -85,6 +95,10 @@ export const reviewHeaders = {
 } as const;
 /** Present only in files that have been matched against the Transition Element Framework. */
 export const elementHeader = "Transition Element";
+/** Optional columns: more tags ("|" between them), whether the goals become effects, and one free field per column. */
+export const tagsHeader = "Taggar";
+export const effectsHeader = "Effekt";
+export const fieldPrefix = "Fält:";
 
 /** Excel and the like put a byte order mark first. */
 const stripBom = (text: string) => text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
@@ -128,6 +142,10 @@ export function parseReview(text: string): ReviewRow[] {
   };
   const columns = Object.fromEntries(Object.entries(reviewHeaders).map(([key, names]) => [key, column(names)])) as Record<keyof typeof reviewHeaders, number>;
   const elementColumn = header.findIndex(cell => cell.trim() === elementHeader);
+  const tagsColumn = header.findIndex(cell => cell.trim() === tagsHeader);
+  const effectsColumn = header.findIndex(cell => cell.trim() === effectsHeader);
+  const fieldColumns = header.flatMap((cell, index) => cell.trim().startsWith(fieldPrefix) ? [{ index, header: cell.trim().slice(fieldPrefix.length).trim() }] : []);
+  const list = (cell: string | undefined) => [...new Set((cell ?? "").split("|").map(item => item.trim()).filter(Boolean))];
   const seen = new Set<string>();
   return lines.map(cells => {
     const value = (key: keyof typeof reviewHeaders) => (cells[columns[key]] ?? "").trim();
@@ -141,7 +159,10 @@ export function parseReview(text: string): ReviewRow[] {
       comment: value("comment"),
       workshopGoal: value("workshopGoal"),
       goalIds: value("goalIds").split(/[\s,]+/).filter(Boolean),
-      elements: [...new Set((cells[elementColumn] ?? "").split("|").map(element => element.trim()).filter(Boolean))],
+      elements: list(cells[elementColumn]),
+      tags: list(cells[tagsColumn]),
+      fields: fieldColumns.flatMap(({ index, header }) => (cells[index] ?? "").trim() ? [{ header, value: cells[index].trim() }] : []),
+      effects: (cells[effectsColumn] ?? "").trim().toLowerCase() !== "nej",
       // "ja" and an empty cell both mean include
       include: value("include").toLowerCase() !== "nej",
     };
@@ -249,6 +270,15 @@ function ownGoal(goal: CatalogueGoal, org: WorkshopOrg, catalogue: CatalogueGoal
   return null;
 }
 
+/** The ids the plan gives an org's roadmap, before there is a plan: what a goal copy made for the same transaction is put into. */
+export function workshopRoadmapIds(workshop: Workshop, org: WorkshopOrg): { accessControlId: string, roadmapId: string, iterationId: string } {
+  return {
+    accessControlId: stableId(workshop.key, org.key, "access-control"),
+    roadmapId: stableId(workshop.key, org.key, "roadmap"),
+    iterationId: stableId(workshop.key, org.key, "iteration"),
+  };
+}
+
 export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[], workshop: Workshop, orgs: WorkshopOrg[], options: PlanOptions): WorkshopPlan {
   const goalsById = new Map(catalogue.map(goal => [goal.id, goal]));
   const skipped: WorkshopPlan["skipped"] = [];
@@ -270,16 +300,14 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
 
   const orgPlans = orgs.map((org): OrgPlan => ({
     org,
-    accessControlId: stableId(workshop.key, org.key, "access-control"),
-    roadmapId: stableId(workshop.key, org.key, "roadmap"),
+    ...workshopRoadmapIds(workshop, org),
     roadmapName: workshop.roadmapName(org),
-    iterationId: stableId(workshop.key, org.key, "iteration"),
     actions: included.map(row => {
       const id = actionId(org, row);
       const effects: CatalogueGoal[] = [];
       const proposed: CatalogueGoal[] = [];
       for (const goal of row.goalIds.map(goalId => goalsById.get(goalId)!)) {
-        const target = options.link === GoalLink.Direct ? goal : options.link === GoalLink.Own ? ownGoal(goal, org, catalogue) : null;
+        const target = !row.effects ? null : options.link === GoalLink.Direct ? goal : options.link === GoalLink.Own ? ownGoal(goal, org, catalogue) : null;
         if (target === "ambiguous") warnings.push(`${row.nr} (${org.name}): flera mål med indikatorn ${goal.indicatorParameter} i organisationens färdplan, ingen effekt skapad`);
         if (target && target !== "ambiguous" && !effects.includes(target)) effects.push(target);
         else if (!target || target === "ambiguous") proposed.push(goal);
@@ -293,6 +321,8 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
         { header: fieldHeaders.nr, value: row.nr, type: "SHORT" },
         // Last, so the other fields keep the ids they had before the elements were added
         ...row.elements.map(element => ({ header: "TAG", value: element, type: "SHORT" as const })),
+        ...row.tags.map(tag => ({ header: "TAG", value: tag, type: "SHORT" as const })),
+        ...row.fields.map(field => ({ ...field, type: "SHORT" as const })),
       ];
       return {
         id,
@@ -329,15 +359,35 @@ function counts(plan: WorkshopPlan, present: boolean): StoredCount[] {
   });
 }
 
+/**
+ * Goals made for the import and stored by its transaction, per org key: scaled copies
+ * of the goals the actions are matched to, put into the org's new roadmap so the
+ * effects have goals of the org's own to land on (see scripts/lib/areaCopy.ts).
+ * In the catalogue they are the goals marked `planned`.
+ */
+export type GoalCopies = Map<string, {
+  goalIds: string[];
+  guards: string[];
+  /** Run after the version exists and before the effects */
+  statements: string[];
+  stored: StoredCount[];
+  /** Deletes exactly what `statements` stored */
+  undo: string[];
+}>;
+
 /** The inserts, guarded so that a second run (or a database that differs from the export) stops before anything is written. */
-export function planToSql(plan: WorkshopPlan): PlanSql {
+export function planToSql(plan: WorkshopPlan, copies: GoalCopies = new Map()): PlanSql {
   const guards: string[] = [];
   const statements: string[] = [];
   const now = "UTC_TIMESTAMP(3)";
   for (const orgPlan of plan.orgs) {
     const { org } = orgPlan;
     const actionIds = list(orgPlan.actions.map(action => action.id));
-    const goalIds = [...new Set(orgPlan.actions.flatMap(action => action.effects.map(goal => goal.id)))];
+    // Goals the same transaction creates cannot be asked for beforehand
+    const goalIds = [...new Set(orgPlan.actions.flatMap(action => action.effects.filter(goal => !goal.planned).map(goal => goal.id)))];
+    const author = sqlString(org.authorId ?? null);
+    if (org.authorId) guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Users\` WHERE \`id\` = ${author}) <> 1`, `The author of ${org.name}'s roadmap was not found`));
+    guards.push(...copies.get(org.key)?.guards ?? []);
     guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Orgs\` WHERE \`id\` = ${sqlString(org.id)} AND \`name\` = ${sqlString(org.name)}) <> 1`, `The org ${org.name} was not found under the expected id`));
     guards.push(raiseIf(
       `EXISTS (SELECT 1 FROM \`Roadmaps\` WHERE \`id\` = ${sqlString(orgPlan.roadmapId)}) OR EXISTS (SELECT 1 FROM \`AccessControls\` WHERE \`id\` = ${sqlString(orgPlan.accessControlId)}) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`id\` IN (${actionIds}))`,
@@ -348,8 +398,9 @@ export function planToSql(plan: WorkshopPlan): PlanSql {
 
     statements.push(`INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(orgPlan.accessControlId)}, ${now}, ${now}, ${sqlString(org.id)}, 'ORG');`);
     if (org.editorGroup) statements.push(`INSERT INTO \`AccessGrants\` (\`access_control_id\`, \`group_id\`, \`org_id\`, \`access_level\`) SELECT ${sqlString(orgPlan.accessControlId)}, \`id\`, \`org_id\`, 'RW' FROM \`Groups\` WHERE \`org_id\` = ${sqlString(org.id)} AND \`name\` = ${sqlString(org.editorGroup)};`);
-    statements.push(`INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`hidden\`, \`access_control_id\`) VALUES (${sqlString(orgPlan.roadmapId)}, ${now}, ${now}, ${sqlString(orgPlan.roadmapName)}, ${sqlString(richText(plan.workshop.roadmapDescription))}, 'MUNICIPAL', ${sqlString(org.actor)}, ${sqlString(org.geoAreaCode)}, ${plan.options.hidden ? 1 : 0}, ${sqlString(orgPlan.accessControlId)});`);
-    statements.push(`INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`description\`, \`roadmap_id\`, \`version\`, \`status\`) VALUES (${sqlString(orgPlan.iterationId)}, ${now}, ${now}, ${sqlString(richText(plan.workshop.iterationDescription))}, ${sqlString(orgPlan.roadmapId)}, 1, 'DRAFT');`);
+    statements.push(`INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`hidden\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(orgPlan.roadmapId)}, ${now}, ${now}, ${sqlString(orgPlan.roadmapName)}, ${sqlString(richText(plan.workshop.roadmapDescription))}, 'MUNICIPAL', ${sqlString(org.actor)}, ${sqlString(org.geoAreaCode)}, ${plan.options.hidden ? 1 : 0}, ${author}, ${sqlString(orgPlan.accessControlId)});`);
+    statements.push(`INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`status\`) VALUES (${sqlString(orgPlan.iterationId)}, ${now}, ${now}, ${author}, ${sqlString(richText(plan.workshop.iterationDescription))}, ${sqlString(orgPlan.roadmapId)}, 1, 'DRAFT');`);
+    statements.push(...copies.get(org.key)?.statements ?? []);
     for (const action of orgPlan.actions) {
       statements.push(`INSERT INTO \`Actions\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`name\`, \`indicator_parameter\`, \`roadmap_iteration_id\`, \`origin_action_id\`) VALUES (${sqlString(action.id)}, ${now}, ${now}, ${sqlString(org.id)}, ${sqlString(action.name)}, ${sqlString(action.indicatorParameter)}, ${sqlString(orgPlan.iterationId)}, ${sqlString(action.originActionId)});`);
       statements.push(`INSERT INTO \`ActionFields\` (\`id\`, \`action_id\`, \`header\`, \`value\`, \`type\`, \`order\`) VALUES ${action.fields.map(field => `(${sqlString(field.id)}, ${sqlString(action.id)}, ${sqlString(field.header)}, ${sqlString(field.value)}, ${sqlString(field.type)}, ${field.order})`).join(", ")};`);
@@ -357,7 +408,7 @@ export function planToSql(plan: WorkshopPlan): PlanSql {
       for (const goal of action.effects) statements.push(`INSERT INTO \`Effects\` (\`created_at\`, \`updated_at\`, \`impact_type\`, \`action_id\`, \`goal_id\`, \`data_series_id\`) VALUES (${now}, ${now}, 'ABSOLUTE', ${sqlString(action.id)}, ${sqlString(goal.id)}, NULL);`);
     }
   }
-  return { guards, statements, ...storedChecks(counts(plan, true)) };
+  return { guards, statements, ...storedChecks([...counts(plan, true), ...[...copies.values()].flatMap(copy => copy.stored)]) };
 }
 
 /**
@@ -365,14 +416,15 @@ export function planToSql(plan: WorkshopPlan): PlanSql {
  * goals or other actions into one of the roadmaps, or given an imported effect numbers:
  * that is no longer the import's to delete.
  */
-export function planToUndoSql(plan: WorkshopPlan): PlanSql {
+export function planToUndoSql(plan: WorkshopPlan, copies: GoalCopies = new Map()): PlanSql {
   const guards: string[] = [];
   const statements: string[] = [];
   for (const orgPlan of plan.orgs) {
     const actionIds = list(orgPlan.actions.map(action => action.id));
     const iteration = sqlString(orgPlan.iterationId);
+    const copiedGoals = list(copies.get(orgPlan.org.key)?.goalIds ?? []);
     guards.push(raiseIf(
-      `EXISTS (SELECT 1 FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${iteration}) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`roadmap_iteration_id\` = ${iteration} AND \`id\` NOT IN (${actionIds})) OR EXISTS (SELECT 1 FROM \`RoadmapIterations\` WHERE \`roadmap_id\` = ${sqlString(orgPlan.roadmapId)} AND \`id\` <> ${iteration}) OR EXISTS (SELECT 1 FROM \`Effects\` WHERE \`action_id\` IN (${actionIds}) AND \`data_series_id\` IS NOT NULL)`,
+      `EXISTS (SELECT 1 FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${iteration} AND \`id\` NOT IN (${copiedGoals})) OR EXISTS (SELECT 1 FROM \`Effects\` WHERE \`goal_id\` IN (${copiedGoals}) AND \`action_id\` NOT IN (${actionIds})) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`roadmap_iteration_id\` = ${iteration} AND \`id\` NOT IN (${actionIds})) OR EXISTS (SELECT 1 FROM \`RoadmapIterations\` WHERE \`roadmap_id\` = ${sqlString(orgPlan.roadmapId)} AND \`id\` <> ${iteration}) OR EXISTS (SELECT 1 FROM \`Effects\` WHERE \`action_id\` IN (${actionIds}) AND \`data_series_id\` IS NOT NULL)`,
       `${orgPlan.roadmapName} holds content the import did not create; remove it by hand`,
     ));
   }
@@ -382,12 +434,14 @@ export function planToUndoSql(plan: WorkshopPlan): PlanSql {
     statements.push(`DELETE FROM \`Effects\` WHERE \`action_id\` IN (${actionIds});`);
     statements.push(`DELETE FROM \`ActionFields\` WHERE \`action_id\` IN (${actionIds});`);
     statements.push(`DELETE FROM \`Actions\` WHERE \`id\` IN (${actionIds});`);
+    statements.push(...copies.get(orgPlan.org.key)?.undo ?? []);
     statements.push(`DELETE FROM \`RoadmapIterations\` WHERE \`id\` = ${sqlString(orgPlan.iterationId)};`);
     statements.push(`DELETE FROM \`Roadmaps\` WHERE \`id\` = ${sqlString(orgPlan.roadmapId)};`);
     statements.push(`DELETE FROM \`AccessGrants\` WHERE \`access_control_id\` = ${sqlString(orgPlan.accessControlId)};`);
     statements.push(`DELETE FROM \`AccessControls\` WHERE \`id\` = ${sqlString(orgPlan.accessControlId)};`);
   }
-  return { guards, statements, ...storedChecks(counts(plan, false)) };
+  const goalsLeft = plan.orgs.filter(orgPlan => copies.has(orgPlan.org.key)).map((orgPlan): StoredCount => [`${orgPlan.org.key}_goals`, `SELECT COUNT(*) FROM \`Goals\` WHERE \`id\` IN (${list(copies.get(orgPlan.org.key)!.goalIds)})`, 0]);
+  return { guards, statements, ...storedChecks([...counts(plan, false), ...goalsLeft]) };
 }
 
 /** What the plan creates, in Swedish, for the people reviewing it. */
@@ -401,8 +455,12 @@ export function planToReport(plan: WorkshopPlan, heading: string[]): string {
   lines.push(`- Koppling till målbana: ${linkText[plan.options.link]}`);
   lines.push(`- Färdplanerna skapas som utkast (version 1, DRAFT)${plan.options.hidden ? " och dolda i listningar" : ""}; inget syns för andra än de som får redigera förrän någon publicerar.`);
   lines.push(`- Varje åtgärd får taggen "${plan.workshop.tag}" och fälten ${Object.values(fieldHeaders).map(header => `"${header}"`).join(", ")}; workshopens kommentar blir åtgärdens beskrivning.`);
-  const elementTags = plan.orgs[0]?.actions.flatMap(action => action.fields.slice(1).filter(field => field.header === "TAG").map(field => field.value)) ?? [];
-  if (elementTags.length > 0) lines.push(`- Åtgärder med ett Transition Element i granskningsfilen får det som ytterligare en tagg: ${elementTags.length} taggar per organisation, ${new Set(elementTags).size} olika element.`);
+  const extraTags = new Map<string, number>();
+  for (const action of plan.orgs[0]?.actions ?? []) for (const field of action.fields.slice(1)) if (field.header === "TAG") extraTags.set(field.value, (extraTags.get(field.value) ?? 0) + 1);
+  if (extraTags.size > 0) lines.push(`- Ytterligare taggar ur granskningsfilen, per organisation: ${[...extraTags].map(([tag, count]) => `"${tag}" (${count})`).join(", ")}.`);
+  const extraFields = [...new Set(plan.orgs[0]?.actions.flatMap(action => action.fields.filter(field => field.header !== "TAG" && field.header !== "DESCRIPTION" && !(Object.values(fieldHeaders) as string[]).includes(field.header)).map(field => field.header)) ?? [])];
+  if (extraFields.length > 0) lines.push(`- Ytterligare fält ur granskningsfilen: ${extraFields.map(header => `"${header}"`).join(", ")}.`);
+  if (plan.orgs.some(orgPlan => orgPlan.actions.some(action => action.effects.some(goal => goal.planned)))) lines.push("- Effekterna landar på skalade kopior av de matchade nationella målbanorna, som skapas i samma färdplan av samma körning.");
   if (plan.options.originOrgKey) lines.push(`- Övriga organisationers åtgärder pekar på ${plan.options.originOrgKey} som ursprung (origin_action_id).`);
   lines.push("");
   for (const orgPlan of plan.orgs) {
@@ -410,7 +468,7 @@ export function planToReport(plan: WorkshopPlan, heading: string[]): string {
     const withProposal = orgPlan.actions.filter(action => action.proposed.length > 0 && action.effects.length === 0).length;
     const without = orgPlan.actions.filter(action => action.proposed.length === 0 && action.effects.length === 0).length;
     lines.push(`## ${orgPlan.org.name}`, "");
-    lines.push(`- Färdplan: "${orgPlan.roadmapName}", /roadmap/${orgPlan.roadmapId}${orgPlan.org.editorGroup ? `; gruppen "${orgPlan.org.editorGroup}" får redigera` : "; organisationens ansvariga får redigera"}`);
+    lines.push(`- Färdplan: "${orgPlan.roadmapName}", /roadmap/${orgPlan.roadmapId}${orgPlan.org.editorGroup ? `; gruppen "${orgPlan.org.editorGroup}" får redigera` : "; organisationens ansvariga får redigera"}${orgPlan.org.authorId ? `; författare: användare ${orgPlan.org.authorId}` : ""}`);
     lines.push(`- Åtgärder: ${orgPlan.actions.length} (fält: ${orgPlan.actions.reduce((sum, action) => sum + action.fields.length, 0)})`);
     lines.push(`- Effekter: ${effects.length}, på ${new Set(effects.map(effect => effect.goal.id)).size} mål; åtgärder med effekt: ${orgPlan.actions.filter(action => action.effects.length > 0).length}`);
     lines.push(`- Åtgärder med föreslagen målbana som bara blir fält: ${withProposal}; åtgärder utan målbana: ${without}`, "");
@@ -421,7 +479,7 @@ export function planToReport(plan: WorkshopPlan, heading: string[]): string {
     lines.push("");
     if (effects.length > 0) {
       lines.push("| Nr | Åtgärd | Effekt på mål | Färdplan | Mål-id |", "|---|---|---|---|---|");
-      for (const { action, goal } of effects) lines.push(`| ${action.nr} | ${action.name} | ${readableIndicator(goal)} | ${goal.roadmapName} (v${goal.version}, ${goal.status}${goal.hidden ? ", dold" : ""}) | ${goal.id} |`);
+      for (const { action, goal } of effects) lines.push(`| ${action.nr} | ${action.name} | ${readableIndicator(goal)} | ${goal.roadmapName} (v${goal.version}, ${goal.status}${goal.hidden ? ", dold" : ""}${goal.planned ? ", skapas av importen" : ""}) | ${goal.id} |`);
       lines.push("");
     }
   }
