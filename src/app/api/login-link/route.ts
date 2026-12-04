@@ -1,6 +1,7 @@
 import { after, type NextRequest } from "next/server";
 import { readJson } from "@/functions/readJson";
 import { cookies } from "next/headers";
+import { revalidateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { readSession, sessionOptionsFor } from "@/lib/session";
 import { consumeToken } from "@/lib/rateLimit";
@@ -54,10 +55,10 @@ export async function POST(request: NextRequest) {
   const remember = body.remember === true;
   const redirect = typeof body.from === "string" ? safeRedirectPath(body.from) : "/";
 
-  // The requester's locale decides the mail language. The server i18n instance is shared and
-  // follows the latest request, so both mails are rendered now, not inside after(), where a
-  // concurrent request may have switched the language. Minting needs no database, so the
-  // link can be rendered up front too; only the lookups, the row and the send are deferred.
+  // The requester's locale decides the mail language; serveTea returns a translator fixed to
+  // this request's locale. Both mails are rendered now, while the request is at hand. Minting
+  // needs no database, so the link can be rendered up front too; only the lookups, the row
+  // and the send are deferred.
   const t = await serveTea("email");
   const { token, hash } = mintToken();
   const link = `${baseUrl}/login/link#t=${token}`;
@@ -173,6 +174,9 @@ export async function PATCH(request: NextRequest) {
       },
       select: { id: true, username: true, is_super_admin: true, is_verified: true, session_version: true, first_name: true, last_name: true },
     });
+    // A profile page looked up before the account existed is cached as "not found". `user` is only on the
+    // readers about people (profiles, org people, org comments), so this expires no content page
+    revalidateTag('user', { expire: 0 });
   }
   else if (!user.is_verified) {
     // Opening the link proves the address; no separate verification step needed

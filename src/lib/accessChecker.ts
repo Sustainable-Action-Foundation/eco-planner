@@ -60,6 +60,20 @@ function accessControlLevel(accessControl: AccessControlInfo, userAccessContext:
   return AccessLevel.None;
 }
 
+/** The same user without super-admin powers: what their org memberships alone give. */
+export function withoutSuperAdmin(userAccessContext: UserAccessContext | null | undefined): UserAccessContext | null | undefined {
+  return userAccessContext?.isSuperAdmin ? { ...userAccessContext, isSuperAdmin: false } : userAccessContext;
+}
+
+/**
+ * Whether the user's access level on the item comes from super-admin powers: their org
+ * memberships alone would give less. The admin panel takes the super-admin colour by it.
+ */
+export function isSuperAdminAccess(item: AccessControlled | null | undefined, userAccessContext: UserAccessContext | null | undefined): boolean {
+  if (!userAccessContext?.isSuperAdmin) return false;
+  return accessChecker(item, userAccessContext) !== accessChecker(item, withoutSuperAdmin(userAccessContext));
+}
+
 /**
  * Admin access = managing sharing settings (sharing, grants) and org groups.
  * Only super admins and managers of the owning org get this; RW grants deliberately don't.
@@ -100,4 +114,15 @@ export function managesOrg(userAccessContext: UserAccessContext | null | undefin
 export function seesOrg(userAccessContext: UserAccessContext | null | undefined, orgId: string): boolean {
   if (!userAccessContext) return false;
   return userAccessContext.isSuperAdmin || userAccessContext.memberships.some(membership => membership.orgId === orgId);
+}
+
+/**
+ * Whether the user may write anything in the org: its managers and super admins, and
+ * anyone with edit access to one of its roadmaps (actions follow their roadmap; roadmapless
+ * ones are manager-only). Pass every roadmap the user can read, hidden ones included.
+ */
+export function writesInOrg(userAccessContext: UserAccessContext | null | undefined, orgId: string, roadmaps: AccessControlled[]): boolean {
+  if (!userAccessContext) return false;
+  if (managesOrg(userAccessContext, orgId)) return true;
+  return roadmaps.some(roadmap => roadmap.access_control.org_id === orgId && hasEditAccess(accessChecker({ access_control: roadmap.access_control }, userAccessContext)));
 }
