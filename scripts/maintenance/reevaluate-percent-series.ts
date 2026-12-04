@@ -45,7 +45,7 @@ import "dotenv/config";
 // Standalone script: its own client (no next-only imports, no query-event logging), as @/lib/prisma builds it
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { PrismaClient } from "../../prisma/generated/client";
-import { makeMariaDBAdapter } from "@/lib/prisma/mariadb-adapter";
+import { makePostgresAdapter } from "@/lib/prisma/postgres-adapter";
 import { Recipe } from "@/functions/recipe/recipe";
 import { dateValuesToDBDateRecord, isMathjsUnit, isoYearDate } from "@/functions/recipe/vectorAndMaskUtils";
 import { RecipeDataTypes } from "@/functions/recipe/types/enums";
@@ -107,7 +107,7 @@ if (!DATABASE_URL) throw new Error("DATABASE_URL is not defined");
 // A tunnelled production database also answers on 127.0.0.1, so the host name cannot tell
 // local from remote: --apply always needs the explicit backup flag, and the target is printed.
 const dbUrl = new URL(DATABASE_URL);
-const dbTarget = `${dbUrl.hostname}:${dbUrl.port || "3306"}${dbUrl.pathname}`;
+const dbTarget = `${dbUrl.hostname}:${dbUrl.port || "5432"}${dbUrl.pathname}`;
 console.log(`${apply ? "APPLYING to" : "Dry run against"} ${dbTarget}`);
 if (apply && process.env.REEVAL_I_HAVE_A_BACKUP !== "1") {
   console.error(`Refusing --apply against ${dbTarget}: take a fresh backup first, then set REEVAL_I_HAVE_A_BACKUP=1.`);
@@ -115,7 +115,7 @@ if (apply && process.env.REEVAL_I_HAVE_A_BACKUP !== "1") {
 }
 
 // Own client: no dbStats query logging, no proxy, no next-only imports
-const prisma = new PrismaClient(makeMariaDBAdapter(DATABASE_URL));
+const prisma = new PrismaClient(makePostgresAdapter(DATABASE_URL));
 
 const procent = mathjs.unit(1, "procent");
 /** Whether a stored unit is a percent (procent/percent), whatever its spelling. */

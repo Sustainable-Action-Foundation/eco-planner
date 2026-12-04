@@ -5,6 +5,12 @@ services:
   # merges can't leave the running app ahead of the database. The seed image is
   # reused for its prisma CLI + migrations; its default CMD force-resets the
   # database, so the command override below must stay.
+  #
+  # The database is an external PostgreSQL (DATABASE_URL=postgresql://...). On an empty database
+  # this creates the schema from the baseline (0_init_postgres). A database whose tables were
+  # created some other way must be marked as baselined once, or this service fails and blocks
+  # the deploy: `yarn prisma migrate resolve --applied 0_init_postgres`
+  # (see docs/context/schema-and-migrations.md).
   migrate:
     image: ghcr.io/sustainable-action-foundation/eco-planner-db-seed:${IMAGE_TAG:-edge}
     pull_policy: always

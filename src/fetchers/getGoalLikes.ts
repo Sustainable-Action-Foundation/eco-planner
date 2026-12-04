@@ -330,6 +330,7 @@ async function findCopies(orgId: string, accessContext: UserAccessContext | null
       indicator_parameter: true,
       data_series: { select: { recipe_used: { select: { source_data_series: { where: { id: { in: sourceSeriesIds } }, select: { id: true } } } } } },
     },
+    orderBy: { id: "asc" },
   });
 
   for (const goal of derived) {

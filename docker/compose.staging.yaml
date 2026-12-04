@@ -2,19 +2,33 @@ name: eco-planner-staging
 
 services:
   db:
-    # Pinned to a major: the floating lts tag jumped 11.8 -> 12.3 under the persisted
-    # volume, requiring a manual mariadb-upgrade before the seed could run again
-    image: mariadb:12.3
+    # Pinned to a major: a floating tag once jumped a MariaDB major under the persisted volume.
+    # A PostgreSQL major upgrade needs a dump and restore (or pg_upgrade) of the volume, and 18
+    # moved the data directory; staging is reseeded on every deploy, so a fresh volume also works.
+    image: postgres:17
     restart: always
+    # The timestamp columns hold UTC; column defaults (CURRENT_TIMESTAMP, used by hand-written SQL)
+    # are only right when the server's time zone is UTC too
+    command: [ "postgres", "-c", "timezone=UTC" ]
     networks:
       - staging_network
     volumes:
-      - staging_data:/var/lib/mysql
+      # A new volume name on purpose: the old `staging_data` holds MariaDB files, which
+      # PostgreSQL will not initialise over
+      - staging_pgdata:/var/lib/postgresql/data
     environment:
-      - MARIADB_DATABASE=${MARIADB_DATABASE}
-      - MARIADB_ROOT_PASSWORD=${MARIADB_ROOT_PASSWORD}
+      # The MARIADB_* names are historical: they are GitHub variables and secrets of the staging
+      # environment, kept as they are and reused for PostgreSQL (database name, superuser password).
+      # DATABASE_URL must agree with them: postgresql://postgres:<password>@db:5432/<database>
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=${MARIADB_DATABASE}
+      - POSTGRES_PASSWORD=${MARIADB_ROOT_PASSWORD}
+      # The collation decides ORDER BY on names; en_US.UTF-8 sorts like the MariaDB collation did
+      # (case-insensitive, å/ä with a, ö with o). Never "C": that is byte order.
+      - POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=en_US.UTF-8
     healthcheck:
-      test: [ "CMD", "healthcheck.sh", "--connect", "--innodb_initialized" ]
+      # Over TCP: the first start runs a setup server on the socket only, which must not count as ready
+      test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\"" ]
       start_period: 1m
       start_interval: 5s
       interval: 15s
@@ -36,6 +50,7 @@ services:
     networks:
       - staging_network
     environment:
+      # postgresql://postgres:<password>@db:5432/<database>, matching the db service above
       - DATABASE_URL=${DATABASE_URL}
 
   app:
@@ -59,7 +74,7 @@ services:
       # (and letting clients spoof X-Forwarded-For, which the login-link throttle keys on).
       - "127.0.0.1:8081:8081"
     environment:
-      # Database connection string
+      # Database connection string; pool size via ?connection_limit=&pool_timeout= (see caching.md, "Database pool")
       - DATABASE_URL=${DATABASE_URL}
       # Iron session cookie encryption password
       - IRON_SESSION_PASSWORD=${IRON_SESSION_PASSWORD}
@@ -84,5 +99,5 @@ networks:
     internal: true
 
 volumes:
-  staging_data:
+  staging_pgdata:
     driver: local

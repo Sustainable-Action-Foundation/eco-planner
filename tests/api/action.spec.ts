@@ -201,6 +201,38 @@ test.describe("Origin", () => {
   });
 });
 
+test.describe("List order", () => {
+  // PostgreSQL returns rows in no particular order unless asked, and an updated row moves to
+  // another place in the table; the action lists ask for an order (by id) so that they stay put
+  test("the version's action list keeps its order when actions are edited", async ({ admin, sandbox }) => {
+    const ids: string[] = [];
+    for (const number of ["one", "two", "three", "four", "five", "six"]) {
+      ids.push(await createAction(admin, sandbox.iterationId, { name: `Ordered ${number} ${sandbox.label}` }));
+    }
+    const url = `/roadmap/${sandbox.roadmapId}/v1`;
+    /** The ids in the order the page first mentions them, once it mentions all of them */
+    const listed = async (renamed: string[] = []): Promise<string[]> => {
+      let order: string[] = [];
+      await expect.poll(async () => {
+        const payload = await flightPayload(admin, url);
+        order = [...ids].sort((a, b) => payload.indexOf(`"${a}"`) - payload.indexOf(`"${b}"`));
+        return ids.every(id => payload.includes(`"${id}"`)) && renamed.every(name => payload.includes(name));
+      }, { timeout: 60_000 }).toBe(true);
+      return order;
+    };
+
+    const before = await listed();
+    expect(before, "a fixed order: by id").toEqual([...ids].sort());
+
+    // Edit the ones listed first and in the middle: in an unordered table scan they would move to the end
+    const renamed = [before[0], before[2]].map(id => `Edited ${id.slice(0, 8)} ${sandbox.label}`);
+    await putJson(admin, "/api/action", update(before[0], renamed[0]));
+    await putJson(admin, "/api/action", update(before[2], renamed[1], { startYear: 2031 }));
+
+    expect(await listed(renamed), "same order after the edits").toEqual(before);
+  });
+});
+
 test.describe("Update and delete", () => {
   test("a stale or missing timestamp answers 409; a missing name 400", async ({ admin, sandbox }) => {
     const actionId = await createAction(admin, sandbox.iterationId, { name: `Stale ${sandbox.label}` });
