@@ -1,5 +1,5 @@
 import { expect, test } from "playwright/test";
-import { copyCandidates, CopyMethod, ExternalRegistry, findLocalStatistic, materializeRecipe, planCopy, seriesGetter } from "../../scripts/lib/leapCopyPlan";
+import { copyCandidates, CopyMethod, ExternalRegistry, findLocalStatistic, isIntensiveUnit, materializeRecipe, missingExternals, planCopy, seriesGetter } from "../../scripts/lib/leapCopyPlan";
 import type { NationalGoalSeed } from "../../scripts/lib/leapCopyPlan";
 import { curatedKey, requiredStatistics, snapshotDateValues, toSnapshotValues } from "../../scripts/lib/statisticsSnapshot";
 import type { StatisticsSnapshot } from "../../scripts/lib/statisticsSnapshot";
@@ -93,6 +93,26 @@ test.describe("copyCandidates", () => {
     const methods = copyCandidates(t, other, boden, null).map(candidate => candidate.method);
     expect(methods).toEqual([CopyMethod.Population]);
   });
+
+  test("a share without a rule can be taken as is instead, when asked", async () => {
+    const share = goal(`${K}Service\\Arbetsmaskiner\\Bygg\\Elandel`, "procent", () => 40);
+    expect(copyCandidates(t, share, boden, null).map(candidate => candidate.method)).toEqual([CopyMethod.Population]);
+    expect(copyCandidates(t, share, boden, null, { intensiveAsIs: true }).map(candidate => candidate.method)).toEqual([CopyMethod.AsIs]);
+    // An amount still goes by population
+    const amount = goal(`${K}Luftfart\\Något helt annat`, "TWh", () => 1);
+    expect(copyCandidates(t, amount, boden, null, { intensiveAsIs: true }).map(candidate => candidate.method)).toEqual([CopyMethod.Population]);
+
+    const registry = new ExternalRegistry(snapshot);
+    const { planned } = await planCopy(t, share, boden, snapshot, registry, seriesGetter(new Map([[share.dataSeriesId, share]]), registry), { intensiveAsIs: true });
+    expect(planned?.method).toBe(CopyMethod.AsIs);
+    expect(Object.values(planned?.series.dateValues ?? {})).toEqual(Array.from({ length: 9 }, () => 40));
+    expect(planned?.sourceIds).toEqual([share.dataSeriesId]);
+  });
+
+  test("shares, rates and missing units are intensive; amounts and counts are not", () => {
+    for (const unit of ["procent", "", "km/fordon", "kWh/m2", "personer per flygenkelresa", "Personkm per fordonskm"]) expect(isIntensiveUnit(unit), unit).toBe(true);
+    for (const unit of ["TWh", "fordon", "ton CO2", "capita", null]) expect(isIntensiveUnit(unit), String(unit)).toBe(false);
+  });
 });
 
 test.describe("ExternalRegistry / materializeRecipe", () => {
@@ -122,6 +142,9 @@ test.describe("ExternalRegistry / materializeRecipe", () => {
     const [yearly] = copyCandidates(t, population, boden, null);
     expect(materializeRecipe(yearly.recipe, registry)).toBeNull();
     expect(registry.all()).toHaveLength(0);
+    // ... and the tables it lacks are named, once each
+    expect(missingExternals(yearly.recipe, registry)).toEqual(["SCB TAB6299", "SCB TAB6579"]);
+    expect(missingExternals(yearly.recipe, new ExternalRegistry(snapshot))).toEqual([]);
   });
 });
 

@@ -64,6 +64,8 @@ export const CopyMethod = {
   Zero: "ZERO",
   /** The population ratio, the fallback */
   Population: "POPULATION",
+  /** Taken as is (the form's factor-of-one method): the opt-in fallback for quantities that don't grow with an area's size */
+  AsIs: "AS_IS",
 } as const;
 export type CopyMethod = (typeof CopyMethod)[keyof typeof CopyMethod];
 
@@ -139,6 +141,13 @@ export class ExternalRegistry {
     return this.byId.get(id);
   }
 
+  /** Whether the snapshot has values for a snapshot key (or the selection key of a curated series) */
+  has(requested: string): boolean {
+    const key = this.snapshot.series[requested] ? requested : this.keyBySelection.get(requested) ?? requested;
+    const series = this.snapshot.series[key];
+    return !!series && Object.keys(series.values).length > 0;
+  }
+
   all(): MaterializedExternal[] {
     return [...this.byKey.values()];
   }
@@ -201,13 +210,34 @@ function localPrefilledSeries(local: LocalStatistic): PrefilledSeries {
 
 export type CopyCandidate = { method: CopyMethod, recipe: SerializedRecipe };
 
+export type CopyOptions = {
+  /**
+   * Fall back to "as is" instead of the population ratio for a goal whose unit
+   * says it does not grow with the area (see `isIntensiveUnit`). Off by default:
+   * the form starts every copy without a method of its own on the population ratio.
+   */
+  intensiveAsIs?: boolean;
+};
+
+/**
+ * Whether a goal's stored unit describes a share, a rate or a switch rather
+ * than an amount: a percentage, a quantity per something, or no unit given at
+ * all (the scenario's policy switches and shares of traffic). Scaling one of
+ * those by population gives a number that means nothing.
+ */
+export function isIntensiveUnit(unit: string | null): boolean {
+  if (unit === null) return false;
+  const normalized = unit.trim().toLowerCase();
+  return normalized === "" || normalized === "procent" || normalized === "%" || normalized.includes("/") || /\bper\b/.test(normalized);
+}
+
 /**
  * The methods for copying the goal into the area, in the order the seed tries
  * them. Mirrors what the form offers a copy of a national goal (see
  * `getGoalSuggestedRecipes` and `preferredSuggestedRecipeId`), with the
  * population ratio appended as the fallback.
  */
-export function copyCandidates(t: TFunction, goal: NationalGoalSeed, area: GeoAreaRef, local: LocalStatistic | null): CopyCandidate[] {
+export function copyCandidates(t: TFunction, goal: NationalGoalSeed, area: GeoAreaRef, local: LocalStatistic | null, options: CopyOptions = {}): CopyCandidate[] {
   const parent = parentSeries(goal);
   const anchor = local ? localAnchor(snapshotDateValues(local.series), goal.dateValues) : null;
   const context: SuggestedRecipeContext = {
@@ -227,8 +257,12 @@ export function copyCandidates(t: TFunction, goal: NationalGoalSeed, area: GeoAr
     own.sort((a, b) => rank(a.method) - rank(b.method));
   }
 
-  const population = getDefaultSuggestedRecipes(t, context).find(recipe => recipe.id === DefaultSuggestedRecipeId.Population);
-  const fallback = population && !Recipe.from(population.recipe).isTemplate() ? [{ method: CopyMethod.Population, recipe: Recipe.from(population.recipe).serialize() }] : [];
+  const defaults = getDefaultSuggestedRecipes(t, context);
+  const asIs = options.intensiveAsIs && isIntensiveUnit(goal.unit) ? defaults.find(recipe => recipe.id === DefaultSuggestedRecipeId.Scalar) : undefined;
+  const population = defaults.find(recipe => recipe.id === DefaultSuggestedRecipeId.Population);
+  const fallback = asIs
+    ? [{ method: CopyMethod.AsIs, recipe: Recipe.from(asIs.recipe).serialize() }]
+    : population && !Recipe.from(population.recipe).isTemplate() ? [{ method: CopyMethod.Population, recipe: Recipe.from(population.recipe).serialize() }] : [];
   return [...own, ...fallback];
 }
 
@@ -293,6 +327,17 @@ export function materializeRecipe(serialized: SerializedRecipe, registry: Extern
   return { recipe: recipe.serialize(), sourceIds };
 }
 
+/** The tables of the recipe's externals the snapshot has no values for: why `materializeRecipe` gave up. */
+export function missingExternals(serialized: SerializedRecipe, registry: ExternalRegistry): string[] {
+  const missing = new Set<string>();
+  for (const variable of Recipe.from(serialized).variables) {
+    if (variable.type !== RecipeDataTypes.External) continue;
+    if (!variable.dataset || !variable.tableId) { missing.add(variable.name); continue; }
+    if (!registry.has(externalSelectionKey(variable.dataset, variable.tableId, variable.selection))) missing.add(`${variable.dataset} ${variable.tableId}`);
+  }
+  return [...missing];
+}
+
 /** In-memory stand-in for the series fetcher the evaluator reads linked series through. */
 export function seriesGetter(national: Map<string, NationalGoalSeed>, registry: ExternalRegistry): (id: string) => Promise<DataSeries | null> {
   const asDataSeries = (id: string, unit: string | null, dateValues: DateValues): DataSeries => ({
@@ -334,12 +379,13 @@ export async function planCopy(
   snapshot: StatisticsSnapshot,
   registry: ExternalRegistry,
   getSeries: (id: string) => Promise<DataSeries | null>,
+  options: CopyOptions = {},
 ): Promise<{ planned: PlannedCopy | null, failures: string[] }> {
   const local = findLocalStatistic(t, snapshot, goal.indicatorParameter, area);
   const failures: string[] = [];
-  for (const candidate of copyCandidates(t, goal, area, local)) {
+  for (const candidate of copyCandidates(t, goal, area, local, options)) {
     const materialized = materializeRecipe(candidate.recipe, registry);
-    if (!materialized) { failures.push(`${candidate.method}: statistik saknas i ögonblicksbilden`); continue; }
+    if (!materialized) { failures.push(`${candidate.method}: statistik saknas (${missingExternals(candidate.recipe, registry).join(", ")})`); continue; }
     try {
       const evaluated = await Recipe.from(materialized.recipe).evaluate([], { dataSeriesGetter: getSeries });
       if (!evaluated || Object.keys(evaluated.dateValues).length === 0) { failures.push(`${candidate.method}: tomt resultat`); continue; }
