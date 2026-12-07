@@ -309,6 +309,11 @@ function ownGoal(goal: CatalogueGoal, org: WorkshopOrg, catalogue: CatalogueGoal
   return null;
 }
 
+/** The id the import gives a row's action in an org: what another plan can point at, before or after the import has run. */
+export function workshopActionId(workshopKey: string, orgKey: string, nr: string): string {
+  return stableId(workshopKey, orgKey, "action", nr);
+}
+
 /** The ids the plan gives an org's roadmap, before there is a plan: what a goal copy made for the same transaction is put into. */
 export function workshopRoadmapIds(workshop: Workshop, org: WorkshopOrg): { accessControlId: string, roadmapId: string, iterationId: string } {
   return {
@@ -336,7 +341,7 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
   // One origin per action: a row pointing outside the import cannot also point at another org of it, nor serve several orgs at once
   if (included.some(row => row.originId) && (options.originOrgKey || orgs.length > 1)) throw new Error(`"${originHeader}" names one origin per row, so it needs a single org and no --origin`);
 
-  const actionId = (org: WorkshopOrg, row: ReviewRow) => stableId(workshop.key, org.key, "action", row.nr);
+  const actionId = (org: WorkshopOrg, row: ReviewRow) => workshopActionId(workshop.key, org.key, row.nr);
   const originOrg = orgs.find(org => org.key === options.originOrgKey) ?? null;
 
   const orgPlans = orgs.map((org): OrgPlan => ({
