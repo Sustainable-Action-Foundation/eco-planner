@@ -30,5 +30,13 @@ The shape that imports follow:
 - `scripts/prisma/backfill-action-origins.ts` (planner in `scripts/lib/actionOrigins.ts`) clusters existing copies by the catalogue's own action number, creates the originals and links the copies. It is idempotent, can emit SQL for one transaction (`--sql`), and takes a list of municipality configs to extend for the next import.
 - Bulk writes follow the pattern in [schema-and-migrations.md](schema-and-migrations.md#bulk-writes).
 
+## Importing a workshop's actions
+A workshop's reviewed action list becomes one roadmap per org, planned from files as SQL with an undo and a report.
+- `scripts/prisma/import-workshop-actions.ts` (planner in `scripts/lib/workshopImport.ts`, the known workshops and their orgs in `scripts/lib/workshops.ts`). Every action carries the workshop's tag; a row's goals become number-less effects on scaled copies of the national goals placed in the same roadmap (`--scale-goals`, `--copy-goals`), never on the national goals themselves.
+- A draft shared with the org by default. `--published --sharing public` shows the roadmap, its goals, actions, effects and tags to anyone at once, so it is a decision, not a default.
+- Ids derive from the workshop, the org and the row's number. That is what lets another plan point at an action before it exists: a row's "Ursprung-id" is linked only if that action is there when the SQL runs.
+- `scripts/prisma/plan-workshop-originals.ts` (planner in `scripts/lib/workshopOriginals.ts`) gives a workshop's per-org sets originals owned by an org of their own and links the existing actions to them. Where the originals live decides who sees them: in a draft roadmap only its editors do, and a copy then shows neighbours only to those who can see them; without a roadmap they are public at once.
+- A viewer who sees some copies but not the original gets the neighbours section worded as if the action they are on were the original ("1 organisation har en kopia …"). Known, not fixed.
+
 ## Direction, not yet in code
 - Offering to sync a copy from its original, and "copy to my org" from the action page.
