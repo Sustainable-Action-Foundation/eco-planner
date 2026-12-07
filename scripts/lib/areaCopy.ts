@@ -37,7 +37,8 @@ export type AreaCopyInput = {
   area: GeoAreaRef;
   /** The org that owns the new roadmap and every series and recipe of it */
   orgId: string;
-  authorId: string;
+  /** The user the roadmap, its version, the goals and the series are attributed to; null leaves them without an author */
+  authorId: string | null;
   /** The new roadmap's name */
   name: string;
   /**

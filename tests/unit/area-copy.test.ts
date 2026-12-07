@@ -220,6 +220,12 @@ test.describe("a copy of some goals into a version that exists", () => {
     expect(goals.every(statement => statement.includes("'ws-version'"))).toBe(true);
     // The rest of the scenario is there for the recipes to read, not to be copied
     expect(statements.some(statement => statement.includes("Kärnbränsle"))).toBe(false);
+    // Authors are cosmetic: without one the goals and the series are stored authorless
+    expect(statements.some(statement => statement.includes("'author-id'"))).toBe(true);
+    const authorless = areaCopyGoalStatements(await planAreaCopy(t, { ...input, authorId: null, only: new Set([electric.id]), into }, statistics));
+    expect(authorless.some(statement => statement.includes("author-id"))).toBe(false);
+    expect(authorless.filter(statement => statement.startsWith("INSERT INTO `DataSeries`")).every(statement => /UTC_TIMESTAMP\(3\), '[^']+', NULL, /.test(statement))).toBe(true);
+    expect(authorless.filter(statement => statement.startsWith("INSERT INTO `Goals`")).every(statement => /'LISTED', NULL, 'ws-version'/.test(statement))).toBe(true);
     // A roadmap of its own is what areaCopySql writes, so it refuses this plan
     expect(() => areaCopySql(plan)).toThrow(/existing version/);
 

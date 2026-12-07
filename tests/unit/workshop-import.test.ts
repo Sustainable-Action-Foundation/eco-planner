@@ -1,5 +1,5 @@
 import { expect, test } from "playwright/test";
-import { GoalLink, parseGoalCatalogue, parseReview, planToSql, planToUndoSql, planWorkshopImport } from "../../scripts/lib/workshopImport";
+import { GoalLink, parseGoalCatalogue, parseGoalSelection, parseReview, planToReport, planToSql, planToUndoSql, planWorkshopImport, WorkshopSharing } from "../../scripts/lib/workshopImport";
 import type { CatalogueGoal, GoalCopies, PlanOptions, Workshop, WorkshopOrg } from "../../scripts/lib/workshopImport";
 
 /*
@@ -165,4 +165,64 @@ test("goal copies are stored between the version and the effects, and undone wit
   // The copies are the import's own; any other goal in the version stops the undo
   expect(undo.guards[0]).toContain("NOT IN ('copy-sol')");
   expect(undo.verify).toContain("b_goals");
+});
+
+test("a version is a draft shared with the org unless asked for published and public", () => {
+  const iteration = (options: Partial<PlanOptions>) => planToSql(plan(options)).statements.filter(statement => statement.startsWith("INSERT INTO `RoadmapIterations`"));
+  const control = (options: Partial<PlanOptions>) => planToSql(plan(options)).statements.filter(statement => statement.startsWith("INSERT INTO `AccessControls`"));
+  expect(iteration({}).every(statement => statement.endsWith("1, 'DRAFT', NULL);"))).toBe(true);
+  expect(control({}).every(statement => statement.endsWith("'ORG');"))).toBe(true);
+  expect(iteration({ published: true }).every(statement => statement.endsWith("1, 'PUBLISHED', UTC_TIMESTAMP(3));"))).toBe(true);
+  expect(control({ published: true, sharing: WorkshopSharing.Public }).every(statement => statement.endsWith("'PUBLIC');"))).toBe(true);
+  // The report says who sees what, since a public, published roadmap shows everything at once
+  expect(planToReport(plan({}), [])).toContain("skapas som utkast");
+  expect(planToReport(plan({ published: true }), [])).toContain("organisationens medlemmar");
+  expect(planToReport(plan({ published: true, sharing: WorkshopSharing.Public }), [])).toContain("även utan inloggning");
+});
+
+test("a row can name an origin outside the import, linked only where that action exists", () => {
+  const withOrigins = String.fromCharCode(0xFEFF) + "Nr;Område;Åtgärd;Kommentar från workshopen;Målbana enligt workshopen;Mål-id;Ta med;Ursprung-id\r\n"
+    + "A-01;Energi;Sol på tak;;Solkraft på tak;;ja;origin-1\r\n"
+    + "U-02;Energi;Från en annan lista;;;;ja;\r\n";
+  const rows = parseReview(withOrigins);
+  expect(rows.map(row => row.originId)).toEqual(["origin-1", null]);
+  expect(parseReview(review).every(row => row.originId === null)).toBe(true);
+
+  const planned = planWorkshopImport(rows, parseGoalCatalogue(catalogue), workshop, [without], defaults);
+  const [copy, own] = planned.orgs[0].actions;
+  expect(copy.externalOriginId).toBe("origin-1");
+  // A row without a workshop goal gets no empty field, and is filed under its area alone
+  expect(own.fields.map(field => field.header)).toEqual(["TAG", "Område", "Workshop-nr"]);
+  expect(own.indicatorParameter).toBe("Energi");
+  expect(copy.fields.map(field => field.header)).toEqual(["TAG", "Område", "Målbana enligt workshopen", "Workshop-nr"]);
+
+  const sql = planToSql(planned);
+  // Inserted without an origin (it may not exist yet), then linked by a join that matches nothing when it does not
+  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO `Actions`")).every(statement => statement.endsWith("NULL);"))).toBe(true);
+  const link = sql.statements.filter(statement => statement.startsWith("UPDATE `Actions`"));
+  expect(link).toHaveLength(1);
+  expect(link[0]).toContain(`WHEN '${copy.id}' THEN 'origin-1'`);
+  expect(link[0]).not.toContain(own.id);
+  // One level only: an action that is itself a copy is not taken as origin
+  expect(link[0]).toContain("o.`origin_action_id` IS NULL");
+  expect(sql.statements.indexOf(link[0])).toBeGreaterThan(sql.statements.findIndex(statement => statement.includes(own.id)));
+  expect(sql.check).toContain("WHEN");
+  expect(sql.verify).toContain("b_origins_present_but_unlinked");
+  expect(planToReport(planned, [])).toContain("Ursprung-id");
+  // Without the column nothing is linked or checked
+  expect(planToSql(plan()).statements.some(statement => statement.startsWith("UPDATE"))).toBe(false);
+
+  // One origin per action: not together with several orgs or an origin org
+  expect(() => planWorkshopImport(rows, parseGoalCatalogue(catalogue), workshop, [withGoals, without], defaults)).toThrow(/Ursprung-id/);
+});
+
+test("a goal selection file gives the ids of its included rows", () => {
+  const selection = String.fromCharCode(0xFEFF) + "Mål-id;Målbana;Ta med;Anmärkning\r\n"
+    + "nat-sol;Solkraft tak;ja;\r\n"
+    + "nat-vatten;Vattenkraft;nej;\"platshållare; utelämnad\"\r\n"
+    + "nat-vind;Vindkraft;;\r\n";
+  expect(parseGoalSelection(selection)).toEqual(["nat-sol", "nat-vind"]);
+  expect(parseGoalSelection("Målbana;Mål-id\nSol;nat-sol\n")).toEqual(["nat-sol"]);
+  expect(() => parseGoalSelection("Målbana;Ta med\nSol;ja\n")).toThrow(/Mål-id/);
+  expect(() => parseGoalSelection("Mål-id\nnat-sol\nnat-sol\n")).toThrow(/twice/);
 });

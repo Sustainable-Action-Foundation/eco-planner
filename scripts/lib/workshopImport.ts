@@ -80,6 +80,11 @@ export type ReviewRow = {
   fields: { header: string, value: string }[];
   /** False when the optional column "Effekt" says "nej": the row's goals are then only written as proposals */
   effects: boolean;
+  /**
+   * From the optional column "Ursprung-id": an action outside this import that the row's
+   * action is a copy of. The link is made only if that action exists when the SQL runs.
+   */
+  originId: string | null;
   include: boolean;
 };
 
@@ -95,9 +100,10 @@ export const reviewHeaders = {
 } as const;
 /** Present only in files that have been matched against the Transition Element Framework. */
 export const elementHeader = "Transition Element";
-/** Optional columns: more tags ("|" between them), whether the goals become effects, and one free field per column. */
+/** Optional columns: more tags ("|" between them), whether the goals become effects, an origin outside the import, and one free field per column. */
 export const tagsHeader = "Taggar";
 export const effectsHeader = "Effekt";
+export const originHeader = "Ursprung-id";
 export const fieldPrefix = "Fält:";
 
 /** Excel and the like put a byte order mark first. */
@@ -144,6 +150,7 @@ export function parseReview(text: string): ReviewRow[] {
   const elementColumn = header.findIndex(cell => cell.trim() === elementHeader);
   const tagsColumn = header.findIndex(cell => cell.trim() === tagsHeader);
   const effectsColumn = header.findIndex(cell => cell.trim() === effectsHeader);
+  const originColumn = header.findIndex(cell => cell.trim() === originHeader);
   const fieldColumns = header.flatMap((cell, index) => cell.trim().startsWith(fieldPrefix) ? [{ index, header: cell.trim().slice(fieldPrefix.length).trim() }] : []);
   const list = (cell: string | undefined) => [...new Set((cell ?? "").split("|").map(item => item.trim()).filter(Boolean))];
   const seen = new Set<string>();
@@ -163,10 +170,30 @@ export function parseReview(text: string): ReviewRow[] {
       tags: list(cells[tagsColumn]),
       fields: fieldColumns.flatMap(({ index, header }) => (cells[index] ?? "").trim() ? [{ header, value: cells[index].trim() }] : []),
       effects: (cells[effectsColumn] ?? "").trim().toLowerCase() !== "nej",
+      originId: (cells[originColumn] ?? "").trim() || null,
       // "ja" and an empty cell both mean include
       include: value("include").toLowerCase() !== "nej",
     };
   });
+}
+
+/**
+ * A goal selection file: the ids in its column "Mål-id", one goal per row, leaving out
+ * rows with "nej" in "Ta med" (or "Ta med?") when the file has that column. Other
+ * columns are for the people reviewing the selection.
+ */
+export function parseGoalSelection(text: string): string[] {
+  const [header, ...lines] = parseDelimited(text);
+  const idColumn = header.findIndex(cell => reviewHeaders.goalIds.some(name => name === cell.trim()));
+  if (idColumn < 0) throw new Error(`The goal selection lacks the column "${reviewHeaders.goalIds[0]}"`);
+  const includeColumn = header.findIndex(cell => reviewHeaders.include.some(name => name === cell.trim()));
+  const ids = lines
+    .filter(cells => (cells[includeColumn] ?? "").trim().toLowerCase() !== "nej")
+    .map(cells => (cells[idColumn] ?? "").trim())
+    .filter(Boolean);
+  const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+  if (repeated) throw new Error(`The goal ${repeated} is in the goal selection twice`);
+  return ids;
 }
 
 /** The goal export: tab separated with a header row, as the mariadb client writes it in batch mode (NULL, escaped backslashes). */
@@ -207,6 +234,8 @@ export type PlannedAction = {
   name: string;
   indicatorParameter: string;
   originActionId: string | null;
+  /** An action outside the plan to point at as origin, if it exists when the SQL runs (the row's "Ursprung-id") */
+  externalOriginId: string | null;
   fields: PlannedField[];
   /** Goals the action gets an effect on */
   effects: CatalogueGoal[];
@@ -236,7 +265,17 @@ export type PlanOptions = {
   hidden: boolean;
   /** Key of the org whose actions the other orgs' actions point at through origin_action_id */
   originOrgKey: string | null;
+  /** Create the version PUBLISHED instead of DRAFT: everyone the roadmap's sharing reaches then sees it at once */
+  published?: boolean;
+  /** The new roadmaps' sharing (default ORG: the org's members). PUBLIC with `published` shows everything to anyone, signed in or not */
+  sharing?: WorkshopSharing;
 };
+
+export const WorkshopSharing = {
+  Org: "ORG",
+  Public: "PUBLIC",
+} as const;
+export type WorkshopSharing = (typeof WorkshopSharing)[keyof typeof WorkshopSharing];
 
 export const fieldHeaders = {
   area: "Område",
@@ -294,6 +333,8 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
     return false;
   });
   if (options.originOrgKey && !orgs.some(org => org.key === options.originOrgKey)) throw new Error(`Unknown origin org "${options.originOrgKey}"`);
+  // One origin per action: a row pointing outside the import cannot also point at another org of it, nor serve several orgs at once
+  if (included.some(row => row.originId) && (options.originOrgKey || orgs.length > 1)) throw new Error(`"${originHeader}" names one origin per row, so it needs a single org and no --origin`);
 
   const actionId = (org: WorkshopOrg, row: ReviewRow) => stableId(workshop.key, org.key, "action", row.nr);
   const originOrg = orgs.find(org => org.key === options.originOrgKey) ?? null;
@@ -316,7 +357,8 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
         { header: "TAG", value: workshop.tag, type: "SHORT" },
         ...(row.comment ? [{ header: "DESCRIPTION", value: row.comment, type: "PARAGRAPH" as const }] : []),
         { header: fieldHeaders.area, value: row.area, type: "SHORT" },
-        { header: fieldHeaders.workshopGoal, value: row.workshopGoal, type: "SHORT" },
+        // A row from another source than a workshop has no workshop goal; the fields after it then move up one
+        ...(row.workshopGoal ? [{ header: fieldHeaders.workshopGoal, value: row.workshopGoal, type: "SHORT" as const }] : []),
         ...proposed.map(goal => ({ header: fieldHeaders.proposedGoal, value: `${readableIndicator(goal)} (${goal.roadmapName})`, type: "SHORT" as const })),
         { header: fieldHeaders.nr, value: row.nr, type: "SHORT" },
         // Last, so the other fields keep the ids they had before the elements were added
@@ -330,6 +372,7 @@ export function planWorkshopImport(rows: ReviewRow[], catalogue: CatalogueGoal[]
         name: row.action,
         indicatorParameter: [row.area, row.workshopGoal].filter(Boolean).join("\\") || row.action,
         originActionId: originOrg && originOrg !== org ? actionId(originOrg, row) : null,
+        externalOriginId: row.originId,
         fields: values.map((field, order) => ({ ...field, id: stableId(workshop.key, org.key, "field", row.nr, String(order)), order })),
         effects,
         proposed,
@@ -359,6 +402,11 @@ function counts(plan: WorkshopPlan, present: boolean): StoredCount[] {
   });
 }
 
+/** `CASE c.id WHEN <action> THEN <origin> … END` over the actions that name an origin outside the plan. */
+function externalOriginOf(actions: PlannedAction[]): string {
+  return `CASE c.\`id\` ${actions.map(action => `WHEN ${sqlString(action.id)} THEN ${sqlString(action.externalOriginId)}`).join(" ")} END`;
+}
+
 /**
  * Goals made for the import and stored by its transaction, per org key: scaled copies
  * of the goals the actions are matched to, put into the org's new roadmap so the
@@ -379,6 +427,7 @@ export type GoalCopies = Map<string, {
 export function planToSql(plan: WorkshopPlan, copies: GoalCopies = new Map()): PlanSql {
   const guards: string[] = [];
   const statements: string[] = [];
+  const originChecks: StoredCount[] = [];
   const now = "UTC_TIMESTAMP(3)";
   for (const orgPlan of plan.orgs) {
     const { org } = orgPlan;
@@ -396,10 +445,10 @@ export function planToSql(plan: WorkshopPlan, copies: GoalCopies = new Map()): P
     if (org.editorGroup) guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Groups\` WHERE \`org_id\` = ${sqlString(org.id)} AND \`name\` = ${sqlString(org.editorGroup)}) <> 1`, `The group ${org.editorGroup} was not found in ${org.name}`));
     if (goalIds.length > 0) guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Goals\` WHERE \`id\` IN (${list(goalIds)})) <> ${goalIds.length}`, `A goal the plan links ${org.name}'s actions to is missing`));
 
-    statements.push(`INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(orgPlan.accessControlId)}, ${now}, ${now}, ${sqlString(org.id)}, 'ORG');`);
+    statements.push(`INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(orgPlan.accessControlId)}, ${now}, ${now}, ${sqlString(org.id)}, ${sqlString(plan.options.sharing ?? WorkshopSharing.Org)});`);
     if (org.editorGroup) statements.push(`INSERT INTO \`AccessGrants\` (\`access_control_id\`, \`group_id\`, \`org_id\`, \`access_level\`) SELECT ${sqlString(orgPlan.accessControlId)}, \`id\`, \`org_id\`, 'RW' FROM \`Groups\` WHERE \`org_id\` = ${sqlString(org.id)} AND \`name\` = ${sqlString(org.editorGroup)};`);
     statements.push(`INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`hidden\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(orgPlan.roadmapId)}, ${now}, ${now}, ${sqlString(orgPlan.roadmapName)}, ${sqlString(richText(plan.workshop.roadmapDescription))}, 'MUNICIPAL', ${sqlString(org.actor)}, ${sqlString(org.geoAreaCode)}, ${plan.options.hidden ? 1 : 0}, ${author}, ${sqlString(orgPlan.accessControlId)});`);
-    statements.push(`INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`status\`) VALUES (${sqlString(orgPlan.iterationId)}, ${now}, ${now}, ${author}, ${sqlString(richText(plan.workshop.iterationDescription))}, ${sqlString(orgPlan.roadmapId)}, 1, 'DRAFT');`);
+    statements.push(`INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`status\`, \`published_at\`) VALUES (${sqlString(orgPlan.iterationId)}, ${now}, ${now}, ${author}, ${sqlString(richText(plan.workshop.iterationDescription))}, ${sqlString(orgPlan.roadmapId)}, 1, ${plan.options.published ? `'PUBLISHED', ${now}` : "'DRAFT', NULL"});`);
     statements.push(...copies.get(org.key)?.statements ?? []);
     for (const action of orgPlan.actions) {
       statements.push(`INSERT INTO \`Actions\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`name\`, \`indicator_parameter\`, \`roadmap_iteration_id\`, \`origin_action_id\`) VALUES (${sqlString(action.id)}, ${now}, ${now}, ${sqlString(org.id)}, ${sqlString(action.name)}, ${sqlString(action.indicatorParameter)}, ${sqlString(orgPlan.iterationId)}, ${sqlString(action.originActionId)});`);
@@ -407,8 +456,14 @@ export function planToSql(plan: WorkshopPlan, copies: GoalCopies = new Map()): P
       // An effect without a data series: the link alone, numbers are added in the app
       for (const goal of action.effects) statements.push(`INSERT INTO \`Effects\` (\`created_at\`, \`updated_at\`, \`impact_type\`, \`action_id\`, \`goal_id\`, \`data_series_id\`) VALUES (${now}, ${now}, 'ABSOLUTE', ${sqlString(action.id)}, ${sqlString(goal.id)}, NULL);`);
     }
+    // Origins outside the plan: linked where the original is there (and is no copy itself, origins being one level deep), left alone where it is not
+    const external = orgPlan.actions.filter(action => action.externalOriginId);
+    if (external.length > 0) {
+      statements.push(`UPDATE \`Actions\` c JOIN \`Actions\` o ON o.\`id\` = ${externalOriginOf(external)} SET c.\`origin_action_id\` = o.\`id\` WHERE c.\`id\` IN (${list(external.map(action => action.id))}) AND o.\`origin_action_id\` IS NULL;`);
+      originChecks.push([`${org.key}_origins_present_but_unlinked`, `SELECT COUNT(*) FROM \`Actions\` c JOIN \`Actions\` o ON o.\`id\` = ${externalOriginOf(external)} WHERE c.\`id\` IN (${list(external.map(action => action.id))}) AND o.\`origin_action_id\` IS NULL AND (c.\`origin_action_id\` IS NULL OR c.\`origin_action_id\` <> o.\`id\`)`, 0]);
+    }
   }
-  return { guards, statements, ...storedChecks([...counts(plan, true), ...[...copies.values()].flatMap(copy => copy.stored)]) };
+  return { guards, statements, ...storedChecks([...counts(plan, true), ...originChecks, ...[...copies.values()].flatMap(copy => copy.stored)]) };
 }
 
 /**
@@ -453,8 +508,13 @@ export function planToReport(plan: WorkshopPlan, heading: string[]): string {
     [GoalLink.None]: "inga effekter, föreslagen målbana skrivs bara som fält",
   };
   lines.push(`- Koppling till målbana: ${linkText[plan.options.link]}`);
-  lines.push(`- Färdplanerna skapas som utkast (version 1, DRAFT)${plan.options.hidden ? " och dolda i listningar" : ""}; inget syns för andra än de som får redigera förrän någon publicerar.`);
-  lines.push(`- Varje åtgärd får taggen "${plan.workshop.tag}" och fälten ${Object.values(fieldHeaders).map(header => `"${header}"`).join(", ")}; workshopens kommentar blir åtgärdens beskrivning.`);
+  const sharing = plan.options.sharing ?? WorkshopSharing.Org;
+  const hiddenText = plan.options.hidden ? " och dolda i listningar" : "";
+  if (!plan.options.published) lines.push(`- Färdplanerna skapas som utkast (version 1, DRAFT)${hiddenText}; inget syns för andra än de som får redigera förrän någon publicerar.`);
+  else if (sharing === WorkshopSharing.Public) lines.push(`- Färdplanerna skapas publicerade (version 1, PUBLISHED) med delningen Publik${hiddenText}: färdplan, målbanor, åtgärder, effekter och taggar syns för alla, även utan inloggning, så snart planen är körd.`);
+  else lines.push(`- Färdplanerna skapas publicerade (version 1, PUBLISHED) med delningen Organisation${hiddenText}: allt syns för organisationens medlemmar så snart planen är körd, inte för andra.`);
+  const ownHeaders = Object.values(fieldHeaders).filter(header => plan.orgs.some(orgPlan => orgPlan.actions.some(action => action.fields.some(field => field.header === header))));
+  lines.push(`- Varje åtgärd får taggen "${plan.workshop.tag}" och, där raden har ett värde, fälten ${ownHeaders.map(header => `"${header}"`).join(", ")}; kommentaren blir åtgärdens beskrivning.`);
   const extraTags = new Map<string, number>();
   for (const action of plan.orgs[0]?.actions ?? []) for (const field of action.fields.slice(1)) if (field.header === "TAG") extraTags.set(field.value, (extraTags.get(field.value) ?? 0) + 1);
   if (extraTags.size > 0) lines.push(`- Ytterligare taggar ur granskningsfilen, per organisation: ${[...extraTags].map(([tag, count]) => `"${tag}" (${count})`).join(", ")}.`);
@@ -462,6 +522,8 @@ export function planToReport(plan: WorkshopPlan, heading: string[]): string {
   if (extraFields.length > 0) lines.push(`- Ytterligare fält ur granskningsfilen: ${extraFields.map(header => `"${header}"`).join(", ")}.`);
   if (plan.orgs.some(orgPlan => orgPlan.actions.some(action => action.effects.some(goal => goal.planned)))) lines.push("- Effekterna landar på skalade kopior av de matchade nationella målbanorna, som skapas i samma färdplan av samma körning.");
   if (plan.options.originOrgKey) lines.push(`- Övriga organisationers åtgärder pekar på ${plan.options.originOrgKey} som ursprung (origin_action_id).`);
+  const withExternalOrigin = plan.orgs.reduce((sum, orgPlan) => sum + orgPlan.actions.filter(action => action.externalOriginId).length, 0);
+  if (withExternalOrigin > 0) lines.push(`- ${withExternalOrigin} åtgärder per organisation namnger ett ursprung utanför importen (kolumnen "${originHeader}"): länken (origin_action_id) sätts om ursprunget finns när planen körs, annars lämnas åtgärden utan ursprung.`);
   lines.push("");
   for (const orgPlan of plan.orgs) {
     const effects = orgPlan.actions.flatMap(action => action.effects.map(goal => ({ action, goal })));

@@ -50,9 +50,10 @@ export type SeriesRow = {
  * The inserts for the series, in the order the foreign keys need: every recipe,
  * then the series with their values, then what each recipe reads (a source may
  * be a series of this very batch). Prisma stores UTC whatever the server's time
- * zone is, hence UTC_TIMESTAMP rather than NOW.
+ * zone is, hence UTC_TIMESTAMP rather than NOW. Authors are cosmetic: null
+ * leaves the rows without one.
  */
-export function seriesStatements(series: SeriesRow[], orgId: string, authorId: string): string[] {
+export function seriesStatements(series: SeriesRow[], orgId: string, authorId: string | null): string[] {
   const org = sqlString(orgId);
   const author = sqlString(authorId);
   const statements: string[] = [];
@@ -78,7 +79,7 @@ export type GoalRow = {
   description: string | null;
   indicatorParameter: string;
   listing: GoalListing;
-  authorId: string;
+  authorId: string | null;
   iterationId: string;
   dataSeriesId: string;
   baselineId: string | null;
