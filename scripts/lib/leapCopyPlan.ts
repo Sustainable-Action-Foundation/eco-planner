@@ -217,7 +217,25 @@ export type CopyOptions = {
    * the form starts every copy without a method of its own on the population ratio.
    */
   intensiveAsIs?: boolean;
+  /**
+   * Leave the local-statistic method out when the statistic measures installed
+   * capacity and the goal yearly energy (see `isCapacityForEnergy`); the goal
+   * then goes by its scaling rule and keeps its unit. Off by default: the form
+   * offers the local statistic first whatever it measures.
+   */
+  sameQuantity?: boolean;
 };
+
+/**
+ * Whether a local statistic counts installed capacity (MW) where the goal is an
+ * amount of energy (TWh). The catalog maps solar (and, where there is no
+ * production table, wind) production goals to capacity statistics; the
+ * local-statistic method cancels the goal's unit, so such a copy turns into
+ * installed megawatts under a goal that still says yearly production.
+ */
+export function isCapacityForEnergy(goalUnit: string | null, localUnit: string | null): boolean {
+  return /^[kMGT]?Wh$/.test((goalUnit ?? "").trim()) && /^[kMGT]?W$/.test((localUnit ?? "").trim());
+}
 
 /**
  * Whether a goal's stored unit describes a share, a rate or a switch rather
@@ -381,8 +399,11 @@ export async function planCopy(
   getSeries: (id: string) => Promise<DataSeries | null>,
   options: CopyOptions = {},
 ): Promise<{ planned: PlannedCopy | null, failures: string[] }> {
-  const local = findLocalStatistic(t, snapshot, goal.indicatorParameter, area);
+  const measured = findLocalStatistic(t, snapshot, goal.indicatorParameter, area);
   const failures: string[] = [];
+  const otherQuantity = !!measured && !!options.sameQuantity && isCapacityForEnergy(goal.unit, measured.unit);
+  if (otherQuantity) failures.push(`${CopyMethod.Local}: statistiken mäter installerad effekt (${measured.unit}), målet energi (${goal.unit})`);
+  const local = otherQuantity ? null : measured;
   for (const candidate of copyCandidates(t, goal, area, local, options)) {
     const materialized = materializeRecipe(candidate.recipe, registry);
     if (!materialized) { failures.push(`${candidate.method}: statistik saknas (${missingExternals(candidate.recipe, registry).join(", ")})`); continue; }
