@@ -213,7 +213,7 @@ test.describe("Action lifecycle", () => {
     const ownRows = page.getByTestId("goal-action-row").filter({ visible: true });
     const foreignRows = page.getByTestId("goal-foreign-effect-row").filter({ visible: true });
 
-    // A fresh goal: both lists are empty, each section has its own button
+    // A fresh goal: both lists are empty, each followed by its own add row
     await page.goto(goalUrl);
     await expect(visible(page, "h1").filter({ hasText: goalName })).toBeVisible({ timeout: 20_000 });
     await expect(ownRows).toHaveCount(0);

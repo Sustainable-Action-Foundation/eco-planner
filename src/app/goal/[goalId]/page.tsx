@@ -4,6 +4,7 @@ import Attachments from "@/components/attachments/attachments";
 import Comments from "@/components/comments/comments";
 import ActionGraph from "@/components/graph/graphs/actionTimeline";
 import GoalActionEffectList from "@/components/pages/sections/goalActionEffects";
+import AddRowLink from "@/components/generic/links/addRowLink";
 import { AdminPanel } from "@/components/elements/controls/controls";
 import EntityTimestamps from "@/components/generic/timestamps/entityTimestamps";
 import VisibilityBadges from "@/components/generic/visibility/visibilityBadges";
@@ -279,25 +280,12 @@ export default async function Page(
 
         {/* The goal's own actions: those living in the same roadmap version as the goal.
             Effects whose action belongs to another version (or to the public action
-            database, where actions have no version at all) go in the section below. */}
+            database, where actions have no version at all) go in the section below.
+            Editors add to either list from a plus row at its end (`AddRowLink`). */}
         <section className="margin-block-300">
-          <div
-            className='margin-bottom-100 padding-bottom-50 flex justify-content-space-between align-items-center gap-100 flex-wrap-wrap'
-            style={{ borderBottom: '1px solid var(--gray)' }}>
-            <h2 className='margin-0 font-weight-600' style={{ fontSize: '1.1rem' }}>
-              {t("pages:goal.actions_for_goal", { goalName: goal.name ? goal.name : goal.indicator_parameter })}
-            </h2>
-
-            {hasEditAccess(accessLevel) &&
-              <Link
-                href={`/action/create?iterationId=${goal.roadmap_iteration_id}&goalId=${goal.id}`}
-                className="button smooth seagreen color-purewhite"
-                data-testid="goal-add-action"
-                style={{ fontSize: '.75rem', padding: '.3rem .6rem' }}>
-                {t("pages:goal.add_action")}
-              </Link>
-            }
-          </div>
+          <h2 className='margin-top-0 margin-bottom-100 padding-bottom-50 font-weight-600' style={{ fontSize: '1.1rem', borderBottom: '1px solid var(--gray)' }}>
+            {t("pages:goal.actions_for_goal", { goalName: goal.name ? goal.name : goal.indicator_parameter })}
+          </h2>
 
           {/* Effects of actions the viewer may not open are left out of the page altogether (see
               getOneGoal). Only their number is known here, and said: the lists and the expected
@@ -314,6 +302,11 @@ export default async function Page(
             accessLevel={accessLevel}
             emptyMessage={t("components:goal_actions.no_actions")}
             testId="goal-action-row"
+            addRow={hasEditAccess(accessLevel) ?
+              <AddRowLink href={`/action/create?iterationId=${goal.roadmap_iteration_id}&goalId=${goal.id}`} testId="goal-add-action">
+                {t("pages:goal.add_action")}
+              </AddRowLink>
+              : null}
           />
 
           {goal.effects.some(effect => effect.action.start_year !== null || effect.action.end_year !== null)
@@ -326,33 +319,24 @@ export default async function Page(
           }
         </section>
 
-        {/* Effects from actions elsewhere. "Koppla effekt" lives here since linking an
-            existing action is what lands an effect in this list (and it can still link
-            the goal's own actions too). */}
+        {/* Effects from actions elsewhere. "Koppla effekt" ends this list since linking an
+            existing action is what lands an effect in it (and it can still link the goal's
+            own actions too). */}
         <section className="margin-block-300">
-          <div
-            className='margin-bottom-100 padding-bottom-50 flex justify-content-space-between align-items-center gap-100 flex-wrap-wrap'
-            style={{ borderBottom: '1px solid var(--gray)' }}>
-            <h2 className='margin-0 font-weight-600' style={{ fontSize: '1.1rem' }}>
-              {t("pages:goal.foreign_effects")}
-            </h2>
-
-            {hasEditAccess(accessLevel) &&
-              <Link
-                href={`/effect/create?goalId=${goal.id}`}
-                className="button smooth font-weight-500"
-                data-testid="goal-link-effect"
-                style={{ fontSize: '.75rem', padding: '.3rem .6rem' }}>
-                {t("pages:goal.link_effect")}
-              </Link>
-            }
-          </div>
+          <h2 className='margin-top-0 margin-bottom-100 padding-bottom-50 font-weight-600' style={{ fontSize: '1.1rem', borderBottom: '1px solid var(--gray)' }}>
+            {t("pages:goal.foreign_effects")}
+          </h2>
 
           <GoalActionEffectList
             effects={foreignEffects}
             accessLevel={accessLevel}
             emptyMessage={t("components:goal_actions.no_foreign_effects")}
             testId="goal-foreign-effect-row"
+            addRow={hasEditAccess(accessLevel) ?
+              <AddRowLink href={`/effect/create?goalId=${goal.id}`} testId="goal-link-effect">
+                {t("pages:goal.link_effect")}
+              </AddRowLink>
+              : null}
           />
         </section>
 
