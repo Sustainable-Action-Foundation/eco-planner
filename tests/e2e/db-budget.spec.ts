@@ -111,7 +111,7 @@ test.describe("DB query budget", () => {
     await page.goto(urls.roadmap);
     // The view radios are disabled until hydration, so checking one first keeps the tab click from landing before it
     await page.locator('input[name="table"][value="TABLE"]').first().check({ timeout: 30_000 });
-    // Boden's goals are LEAP copies, all unlisted; admin (who can edit) gets them in a separate tab
+    // Boden's goals are LEAP copies, some of them unlisted; admin (who can edit) gets those in a separate tab
     await page.getByTestId("unlisted-goals-tab").click({ timeout: 30_000 });
     await expect(page.locator("#goalTable")).toBeVisible({ timeout: 30_000 });
     const goalHref = await page.locator('#goalTable a[href^="/goal/"]').first().getAttribute("href");

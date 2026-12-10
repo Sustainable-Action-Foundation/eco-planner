@@ -77,28 +77,56 @@ export function parseGoalCsv(csv: ArrayBuffer): string[][] {
 const HIDE_HEADER = /^(hide|unlisted|dold):?$/i;
 
 /**
+ * Finds the column whose cells flag a row as hidden; -1 when the file has none.
+ * Two layouts are recognised:
+ * - a plain header (`Hide;Branch Path;…`);
+ * - the LEAP export, which leaves the column's own header cell empty and
+ *   writes `Hide:` straight above it in the metadata row.
+ *
+ * A label in the metadata row above a named column means the metadata row is
+ * shifted against the table (columns removed from one but not the other). That
+ * column holds data on every row, so reading it would hide every goal; the file
+ * is refused instead, since guessing the column would decide visibility unseen.
+ */
+function findHideColumn(metadataRow: string[] | null, headers: string[]): number {
+  const inHeaders = headers.findIndex(header => HIDE_HEADER.test(header));
+  if (inHeaders !== -1) return inHeaders;
+  if (!metadataRow) return -1;
+
+  const labelled = metadataRow.findIndex(cell => HIDE_HEADER.test(cell.trim()));
+  if (labelled === -1) return -1;
+
+  const headerBelow = headers[labelled] ?? "";
+  if (headerBelow !== "") {
+    throw new Error(`The hide column label "${metadataRow[labelled].trim()}" on the first row is above the column "${headerBelow}", not above a column without a header. Move the label above the hide column, or remove it to import every row as listed`);
+  }
+  return labelled;
+}
+
+/**
  * Turns parsed CSV rows into goal create inputs for the roadmap iteration API,
  * which creates each `dataSeries` as manual input under the iteration.
  * Requires headers on the first or third row (LEAP exports put a metadata row
  * and a blank row above them) and throws if any required header is missing.
- * Rows with anything in the hide column are imported as unlisted goals; LEAP
- * labels that column in the metadata row rather than the header row, so both
- * are checked.
+ * Rows with anything in the hide column are imported as unlisted goals; see
+ * {@link findHideColumn} for where that column is looked for, and for the
+ * layout that is refused.
  * @param csv A 2D array of strings
  * @param scaleWarningCallback A function to call if the CSV contains a column for the deprecated "Scale" header
+ * @param allHiddenWarningCallback A function to call if every row is flagged in the hide column. The column was
+ * found by its label, so this is what the file says and the goals are still returned (a batch of hidden helper rows
+ * is a valid upload), but a file hiding everything is more often a mistake, so callers get to say so or refuse it.
  */
-export function csvToGoalList(csv: string[][], scaleWarningCallback?: () => void): GoalCreateFull[] {
-  let hideIndex = -1;
+export function csvToGoalList(csv: string[][], scaleWarningCallback?: () => void, allHiddenWarningCallback?: () => void): GoalCreateFull[] {
+  let metadataRow: string[] | null = null;
   if (csv.length > 2 && !csv[1].some(cell => cell.trim() !== "")) {
-    hideIndex = csv[0].findIndex(cell => HIDE_HEADER.test(cell.trim()));
+    metadataRow = csv[0];
     csv = csv.slice(2);
   }
   if (csv.length === 0) return [];
 
   const headers = csv[0].map(header => header.trim());
-  if (hideIndex === -1) {
-    hideIndex = headers.findIndex(header => HIDE_HEADER.test(header));
-  }
+  const hideIndex = findHideColumn(metadataRow, headers);
 
   /** Format: `ourFieldName: csvHeaderName` */
   const nonNumericHeaders = {
@@ -161,6 +189,10 @@ export function csvToGoalList(csv: string[][], scaleWarningCallback?: () => void
         unit: parseUnit(row[headerIndex.dataUnit]?.trim()),
       },
     });
+  }
+
+  if (allHiddenWarningCallback && output.length > 0 && output.every(goal => goal.listing === GoalListing.UNLISTED)) {
+    allHiddenWarningCallback();
   }
 
   return output;
