@@ -5,7 +5,7 @@ Builds on [data-series-and-recipes.md](data-series-and-recipes.md) and [external
 ## One path for starting from another goal
 - "Use this goal in my roadmap" is always a link to the goal form with a prefill: `/goal/create?from=<goalId>`, plus `org=` and `series=<ref>` when a local statistic should anchor it. Do not build a separate dialog or a second prefill mechanism.
 - `getGoalPrefill` in `src/fetchers/resolveSeriesRef.ts` resolves the link into a `GoalPrefill`: the historical series, the copied goal's series as a linked variable (the "parent"), copy fields, and local statistics per area the user can edit (`byArea`).
-- Entry points: the `UseGoalInRoadmap` panel on goal pages (`src/components/pages/sections/useGoalInRoadmap.tsx`), the national goals section on the org landing, "copy all" (`copyAllNationalGoals.tsx`, sequential posts to `/api/goal`), and the curated data entry page.
+- Entry points: the "use" button in the goal page's graph toolbar (`UseGoalLink` in `src/components/graph/graphs/goal/container.tsx`), the note under that graph for a national goal with local statistics (`src/components/pages/sections/useGoalInRoadmap.tsx`), the national goals section on the org landing, "copy all" (`copyAllNationalGoals.tsx`, sequential posts to `/api/goal`), and the curated data entry page.
 - Wording in these sections avoids the plural "ni/er" register: "Använd i färdplan".
 
 ## Suggested methods

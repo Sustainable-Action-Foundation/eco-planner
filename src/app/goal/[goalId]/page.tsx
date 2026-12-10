@@ -29,7 +29,6 @@ import UseGoalInRoadmap from "@/components/pages/sections/useGoalInRoadmap";
 import ScaledGoalPreview from "@/components/pages/sections/scaledGoalPreview";
 import LikeGoalButton from "@/components/buttons/likeGoalButton";
 import { getGoalLikeSummary } from "@/fetchers/getGoalLikes";
-import Image from "next/image";
 import { Suspense } from "react";
 
 export async function generateMetadata(props: {
@@ -250,11 +249,6 @@ export default async function Page(
           />
           : null}
 
-        {/* A national goal with local statistics behind it can be taken into the user's own roadmaps; fetches from the statistics APIs, so it streams in */}
-        <Suspense fallback={<Image src={'/loaders/3-dots-move.svg'} width={24} height={24} alt='' aria-live="polite" />}>
-          <UseGoalInRoadmap goal={goal} roadmapType={iteration.roadmap.type} canCreateGoals={canCreateGoals} />
-        </Suspense>
-
         {/* What a copy of a national goal would be in the user's own area; reads the local statistics, so it streams in too */}
         {accessContext && iteration.roadmap.type === RoadmapType.NATIONAL ?
           <Suspense fallback={null}>
@@ -273,6 +267,14 @@ export default async function Page(
             secondaryGoal={secondaryGoal}
           />
 
+          {/* Under the graph, for signed-in viewers of a goal that is not theirs to edit: a national goal's
+              local statistics, or that a copy needs a roadmap first. Everyone else has the toolbar's "use"
+              button and nothing more to be told. Fetches from the statistics APIs, so it streams in. */}
+          {accessContext && !hasEditAccess(accessLevel) ?
+            <Suspense fallback={null}>
+              <UseGoalInRoadmap goal={goal} roadmapType={iteration.roadmap.type} canCreateGoals={canCreateGoals} />
+            </Suspense>
+            : null}
         </section>
 
         {/* The goal's own actions: those living in the same roadmap version as the goal.

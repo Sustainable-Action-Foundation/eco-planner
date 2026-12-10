@@ -25,7 +25,7 @@
     "historical_footnote": "1. {{label}}. Hämtad från <a>{{source}}</a>",
     "historical_footnote_no_source": "1. {{label}}",
     "use_goal": "Använd",
-    "use_goal_title": "Använd i färdplan"
+    "use_goal_title": "Använd i färdplan: skapa en ny målbana utifrån den här i en färdplan du kan redigera"
   },
   "graph_selector": {
     "goal": "$t(common:goal_one, titleCase)",
