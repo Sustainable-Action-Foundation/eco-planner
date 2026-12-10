@@ -2,7 +2,7 @@ import type { Page } from "playwright/test";
 import path from "node:path";
 import { cwd } from "node:process";
 import { expect, test } from "../lib/fixtures";
-import { createAction, createGoal, createIteration, Seed } from "../lib/api";
+import { createAction, createGoal, createIteration, deleteAction, Seed } from "../lib/api";
 import { confirmDelete, fillManualDataSeries, gridCellValue, openCreate, pickIterationInActionForm, pickSingleSearchOption, recordDialogs, reloadUntil, rewriteManualDataSeries, submitForm, visible } from "../lib/forms";
 import { iterationPath } from "../../src/functions/versionSlug";
 
@@ -302,6 +302,25 @@ test.describe("Action lifecycle", () => {
       await expect(foreignRows).toContainText("effect.impact_types.delta", { timeout: 2_000 });
     });
     await expect(foreignRows).toContainText("7.0");
+  });
+
+  test("A visitor gets a way to log in instead of the comment form", async ({ browser, admin, sandbox }) => {
+    // In the shared action database, so that a visitor can open it
+    const actionId = await createAction(admin, undefined, { orgId: sandbox.orgId, name: `Open ${sandbox.label}` });
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    try {
+      const page = await context.newPage();
+      await page.goto(`/action/${actionId}`);
+      // Commenting takes an account: the form would only lead to a refused submit
+      const prompt = page.getByTestId("comment-login-prompt").filter({ visible: true });
+      await expect(prompt).toBeVisible({ timeout: 30_000 });
+      await expect(prompt.getByRole("link")).toHaveAttribute("href", `/login?from=${encodeURIComponent(`/action/${actionId}`)}`);
+      await expect(page.locator("#comment-text")).toHaveCount(0);
+    }
+    finally {
+      await context.close();
+      await deleteAction(admin, actionId);
+    }
   });
 
   test("Delete through the admin panel", async ({ page, admin, sandbox }) => {

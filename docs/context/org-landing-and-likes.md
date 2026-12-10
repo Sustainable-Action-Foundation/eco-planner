@@ -47,4 +47,5 @@ Rules:
 
 ## Comments
 - Comments hang on roadmaps, versions, goals and actions (`/api/comment`). Posting needs view access and an account; no grant is needed on public content.
+- A visitor without a login gets a link to the login page (returning to the page they were on) instead of the form.
 - A comment revalidates its parent's cache tag.
