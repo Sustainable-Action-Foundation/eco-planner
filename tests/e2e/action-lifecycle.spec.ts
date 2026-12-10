@@ -2,7 +2,7 @@ import type { Page } from "playwright/test";
 import path from "node:path";
 import { cwd } from "node:process";
 import { expect, test } from "../lib/fixtures";
-import { createAction, createGoal, createIteration } from "../lib/api";
+import { createAction, createGoal, createIteration, Seed } from "../lib/api";
 import { confirmDelete, fillManualDataSeries, gridCellValue, openCreate, pickIterationInActionForm, pickSingleSearchOption, recordDialogs, reloadUntil, rewriteManualDataSeries, submitForm, visible } from "../lib/forms";
 import { iterationPath } from "../../src/functions/versionSlug";
 
@@ -183,6 +183,20 @@ test.describe("Action lifecycle", () => {
     await reloadUntil(page, () => expect(neighbours.getByRole("link", { name: copyName })).toBeVisible({ timeout: 10_000 }), 60_000);
     await expect(neighbours.getByRole("link", { name: copyName })).toBeVisible();
     await expect(neighbours.getByText("action.neighbour_origin_badge")).toHaveCount(0);
+
+    // The list of every org's actions shows the family as one row: the original, saying that an org has it
+    const rows = page.getByTestId("action-row").filter({ visible: true });
+    await page.goto(`/actions?search=${encodeURIComponent(sandbox.label)}`);
+    await reloadUntil(page, () => expect(rows.getByTestId("action-implementations")).toBeVisible({ timeout: 10_000 }), 60_000);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole("heading", { name: originName })).toBeVisible();
+    await expect(rows.getByTestId("action-implementations")).toHaveAttribute("href", `/action/${originId}#neighbours`);
+    await expect(rows.getByTestId("action-owner")).toHaveText(Seed.orgName);
+    // A search only the copy matches leaves it a row of its own, pointing at its original
+    await page.goto(`/actions?search=${encodeURIComponent(copyName)}`);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole("heading", { name: copyName })).toBeVisible();
+    await expect(rows.getByTestId("action-copy-of")).toHaveAttribute("href", `/action/${originId}`);
 
     // Unlinking from the copy's edit form clears the section on both pages
     await page.goto(`/action/${copyId}/edit`);

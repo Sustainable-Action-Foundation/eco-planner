@@ -1,4 +1,4 @@
-import { visibleEffectsWHERE, visibleSourceSeriesWHERE } from "@/lib/accessFilters";
+import { visibleActionsWHERE, visibleEffectsWHERE, visibleSourceSeriesWHERE } from "@/lib/accessFilters";
 import { GoalListing, type Prisma } from "@/lib/prisma/generated";
 import type { UserAccessContext } from "@/types";
 
@@ -71,6 +71,29 @@ export const nameSelector = {
     },
   },
 } satisfies Prisma.RoadmapsSelect;
+
+/**
+ * The copies of an original that count as its implementations, as a list reads them: the ones
+ * the viewer may see, and of those only the owning org (`implementationCount` counts the orgs).
+ * This is the one place that decides which copies are counted. To count hidden copies too, by
+ * number only, drop the `where`: nothing but `org_id` is read, and the readers turn the rows
+ * into a number before returning (`withImplementations`).
+ */
+export const countedCopiesSelection = (ctx: UserAccessContext | null) => ({
+  where: visibleActionsWHERE(ctx),
+  select: { org_id: true },
+}) satisfies Prisma.Actions$derived_actionsArgs;
+
+/**
+ * The family around a listed action, as far as the viewer may see it: for a copy the original
+ * and its owning org (null when the original is hidden from the viewer), for an original the
+ * copies that count. Readers pass each action through `withImplementations` before returning,
+ * so that the count, and not the copies, is what they deliver.
+ */
+export const actionFamilySelection = (ctx: UserAccessContext | null) => ({
+  origin_action: { where: visibleActionsWHERE(ctx), select: { id: true, org: { select: { name: true } } } },
+  derived_actions: countedCopiesSelection(ctx),
+}) satisfies Prisma.ActionsSelect;
 
 const dataSeriesInclusionSelection = (ctx: UserAccessContext | null) => ({
   recipe_used: {
@@ -145,6 +168,8 @@ export const roadmapIterationInclusionSelection = (ctx: UserAccessContext | null
     include: {
       _count: { select: { effects: { where: visibleEffectsWHERE(ctx) } } },
       author: { select: { id: true, username: true, first_name: true, last_name: true } },
+      // The version's action list says which of its actions are copies and which have copies
+      ...actionFamilySelection(ctx),
     },
   },
   comments: {
@@ -423,7 +448,7 @@ export const actionInclusionSelection = (ctx: UserAccessContext | null) => ({
 }) satisfies Prisma.ActionsInclude;
 
 /** What an action list card shows (see the `Actions` section); `getActionSummaries` selects only this. */
-export const actionSummarySelection = {
+export const actionSummarySelection = (ctx: UserAccessContext | null) => ({
   id: true,
   name: true,
   start_year: true,
@@ -432,9 +457,11 @@ export const actionSummarySelection = {
   // What edit access hangs on: the roadmap version, or the owning org for roadmapless actions
   org_id: true,
   roadmap_iteration_id: true,
+  org: { select: { name: true } },
   author: { select: { username: true, first_name: true, last_name: true } },
   fields: { select: { header: true, value: true, type: true }, orderBy: { order: 'asc' as const } },
-} satisfies Prisma.ActionsSelect;
+  ...actionFamilySelection(ctx),
+}) satisfies Prisma.ActionsSelect;
 
 export const effectInclusionSelection = (ctx: UserAccessContext | null) => ({
   data_series: { include: dataSeriesInclusionSelection(ctx) },

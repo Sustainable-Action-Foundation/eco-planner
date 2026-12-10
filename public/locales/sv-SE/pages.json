@@ -11,7 +11,7 @@
     "no_effect": "Ingen angiven $t(common:effect_one)",
     "shared_database_note": "Ingår i den gemensamma åtgärdsdatabasen: synlig för alla, redigeras av den ägande organisationens ansvariga.",
     "neighbours_label": "Grannåtgärder",
-    "neighbours_copy_description": "Den här åtgärden är en kopia av {{origin}}s original. Här listas originalet och andra organisationers kopior av samma åtgärd.",
+    "neighbours_copy_description": "Den här åtgärden är en kopia. Originalet finns hos {{origin}}. Här listas originalet och andra organisationers kopior av samma åtgärd.",
     "neighbours_origin_description_one": "{{count}} organisation har en kopia av den här åtgärden.",
     "neighbours_origin_description_other": "{{count}} organisationer har kopior av den här åtgärden.",
     "neighbours_self_differs": "Den här kopian skiljer sig från originalet.",
@@ -48,10 +48,14 @@
     "shown_results": "Visar $t(common:count.action)",
     "title": "Titel",
     "visit_action": "Gå till $t(common:action_definite_one)",
-    "neighbour_badge_one": "+{{count}} organisation",
-    "neighbour_badge_other": "+{{count}} organisationer",
-    "neighbour_badge_title": "Samma åtgärd finns hos fler organisationer",
-    "read_only": "Endast läsning"
+    "read_only": "Endast läsning",
+    "copy": "Kopia",
+    "copy_of": "Kopia · original hos {{org}}",
+    "copy_of_title": "Visa originalet",
+    "implementations_one": "Finns hos {{count}} organisation",
+    "implementations_other": "Finns hos {{count}} organisationer",
+    "implementations_title": "Visa organisationerna som har en kopia av åtgärden",
+    "owner": "Organisation"
   },
   "common": {
     "external_resources": "Externa resurser"

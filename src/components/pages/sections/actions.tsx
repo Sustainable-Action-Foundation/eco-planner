@@ -4,23 +4,38 @@ import { displayName } from "@/functions/personName";
 import { useMemo, useState, useTransition } from "react";
 import styles from "./sections.module.css";
 import type { ActionSummary } from "@/types";
-import { IconArrowNarrowRight, IconChevronDown, IconChevronUp, IconLayoutGridFilled, IconList, IconLock, IconPlus, IconSearch, IconUser } from "@tabler/icons-react";
+import { IconArrowNarrowRight, IconBuildings, IconChevronDown, IconChevronUp, IconLayoutGridFilled, IconList, IconLock, IconPlus, IconSearch, IconUser } from "@tabler/icons-react";
 import Link from "next/link";
 import Image from "next/image";
 import { useDebouncedCallback } from "use-debounce";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { ActionFieldHeaders, actionFieldLabel, getActionDescription, groupActionFields } from "@/functions/fields";
+import { foldActionFamilies } from "@/functions/actionFamilies";
+import ActionFamilyLine from "@/components/actions/actionFamilyLine";
 
 /** Collapsed, the section shows at most this many actions (~3 grid rows at desktop width) with an expand toggle */
 const collapsedActionCount = 9;
 
+/**
+ * A searchable list of action cards.
+ *
+ * Every number the section shows ("search among N", "showing N", "show all N") counts the rows
+ * of the list, which with `acrossOrgs` is one per family: N in the heading is the rows without
+ * a search or filter, the others the rows with the current one.
+ */
 export default function Actions({
   actions,
+  acrossOrgs = false,
   canCreate = true,
   readOnlyIds,
 }: {
   actions: ActionSummary[] | null,
+  /**
+   * The list mixes orgs: a copy is folded into its original (one row per family) and every
+   * row names its owning org. Leave it off for one org's own actions, where its copies are rows.
+   */
+  acrossOrgs?: boolean,
   /** Whether to offer the "new action" link */
   canCreate?: boolean,
   /** Actions the viewer can read but not edit, marked as such (the org's working view, which mixes both) */
@@ -83,18 +98,13 @@ export default function Actions({
     else slowDebounce(key, value);
   };
 
-  // How many visible actions share each origin (the origin itself included), keyed by the origin's id.
-  // Counted over the visible list only, so private copies never inflate the badge.
-  const neighbourCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const action of actions ?? []) {
-      const rootId = action.origin_action_id ?? action.id;
-      counts.set(rootId, (counts.get(rootId) ?? 0) + 1);
-    }
-    return counts;
-  }, [actions]);
+  // The rows without a search or filter, which is what the heading counts
+  const totalRows = useMemo(() => {
+    if (!actions) return undefined;
+    return acrossOrgs ? foldActionFamilies(actions).length : actions.length;
+  }, [actions, acrossOrgs]);
 
-  const filteredActions = useMemo(() => {
+  const matchingActions = useMemo(() => {
     if (!actions) return actions;
 
     let result = actions;
@@ -120,6 +130,13 @@ export default function Actions({
 
     return result;
   }, [actions, searchFilter, tagFilter]);
+
+  // Families fold among the matches: a copy whose original matches too is left to the original's row,
+  // one whose original does not match (or is not in the list at all) stays a row
+  const rows = useMemo(() => {
+    if (!matchingActions) return matchingActions;
+    return acrossOrgs ? foldActionFamilies(matchingActions) : matchingActions;
+  }, [matchingActions, acrossOrgs]);
 
   return (
     <search className={`gap-300 grid ${styles['actions-layout']}`}>
@@ -155,7 +172,7 @@ export default function Actions({
 
       <div className="min-width-0 max-width-100">
         <h2 id="search-title" className="margin-top-0 margin-bottom-50">
-          {t("pages:actions.search_actions", { count: actions?.length })}
+          {t("pages:actions.search_actions", { count: totalRows })}
         </h2>
 
         <div className="flex flex-wrap-wrap gap-50 align-items-center">
@@ -211,7 +228,7 @@ export default function Actions({
         <section> {/* TODO: Is this an output? */}
           {actions && actions?.length > 0 ?
             <h3 className="margin-bottom-50 margin-top-200 font-style-italic color-gray font-weight-normal font-size-100">
-              {t("pages:actions.shown_results", { count: filteredActions?.length })}
+              {t("pages:actions.shown_results", { count: rows?.length })}
             </h3>
             : null}
           <ul
@@ -237,31 +254,29 @@ export default function Actions({
                     {t("pages:actions.title")}
                   </h2>
                   <span className=" font-weight-500" style={{ color: 'var(--gray-20)' }}>
-                    {t("pages:actions.author")}
+                    {acrossOrgs ? `${t("pages:actions.owner")} · ` : null}{t("pages:actions.author")}
                   </span>
                 </article>
               </li>
               : null}
-            {(expanded ? filteredActions : filteredActions?.slice(0, collapsedActionCount))?.map(action => (
+            {(expanded ? rows : rows?.slice(0, collapsedActionCount))?.map(action => (
               <li
                 key={action.id}
                 className="smooth"
               >
-                <article className="flex flex-direction-column height-100">
+                <article className="flex flex-direction-column height-100" data-testid="action-row" data-action={action.id}>
                   {/* TODO: render the key value pairs more pretty */}
                   <Link href={`/action/${action.id}`} className="discrete-link padding-block-75 padding-inline-50 block flex-grow-100">
                     <div className={`flex gap-25 align-items-center color-gray font-size-14px ${styles['action-years']}`}>
-                      <span>{action.start_year} - {action.end_year}</span>
-                      {/* Linked copies: how many other visible actions share this action's origin */}
-                      {(neighbourCounts.get(action.origin_action_id ?? action.id) ?? 1) > 1 ?
-                        <span
-                          className="smooth padding-inline-25"
-                          style={{ fontSize: '12px', backgroundColor: 'var(--gray-90)', border: '1px solid var(--gray-80)' }}
-                          title={t('pages:actions.neighbour_badge_title')}
-                        >
-                          {t('pages:actions.neighbour_badge', { count: (neighbourCounts.get(action.origin_action_id ?? action.id) ?? 1) - 1 })}
+                      {/* The owning org leads the card; the list view, which hides this line, has it beside the author */}
+                      {acrossOrgs ? <>
+                        <span className="flex gap-25 align-items-center min-width-0" data-testid="action-owner">
+                          <IconBuildings width={16} height={16} style={{ minWidth: '16px' }} aria-label={`${t('pages:actions.owner')}:`} />
+                          <span className="white-space-nowrap text-overflow-ellipsis overflow-hidden">{action.org.name}</span>
                         </span>
-                        : null}
+                        <span aria-hidden="true">·</span>
+                      </> : null}
+                      <span className="white-space-nowrap">{action.start_year} - {action.end_year}</span>
                       {readOnlyIds?.includes(action.id) ?
                         <span
                           className="display-inline-flex align-items-center gap-25 round padding-inline-50"
@@ -298,12 +313,23 @@ export default function Actions({
                     </p>
                   </Link>
 
+                  {/* The family, outside the card's link since it leads elsewhere */}
+                  <ActionFamilyLine action={action} className={styles['action-family']} />
+
                   <hr className="margin-50 margin-top-0" style={{ color: 'var(--gray-80)', borderBottom: '0', borderStyle: 'solid' }} />
 
                   <div className="flex justify-content-space-between align-items-center padding-inline-50 padding-bottom-50">
-                    <Link href={`/action/${action.id}`} className={`flex gap-25 align-items-center discrete-link font-size-14px ${styles['action-user']}`}>
-                      <IconUser width={20} height={20} style={{ maxWidth: '20px' }} aria-label={`${t('pages:actions.author')}:`} />
-                      {action.author ? displayName(action.author) : null}
+                    <Link href={`/action/${action.id}`} className={`flex gap-50 align-items-center discrete-link font-size-14px ${styles['action-user']}`}>
+                      {acrossOrgs && viewMode === 'list' ?
+                        <span className="flex gap-25 align-items-center white-space-nowrap" data-testid="action-owner">
+                          <IconBuildings width={20} height={20} style={{ minWidth: '20px' }} aria-label={`${t('pages:actions.owner')}:`} />
+                          {action.org.name}
+                        </span>
+                        : null}
+                      <span className="flex gap-25 align-items-center white-space-nowrap">
+                        <IconUser width={20} height={20} style={{ minWidth: '20px' }} aria-label={`${t('pages:actions.author')}:`} />
+                        {action.author ? displayName(action.author) : null}
+                      </span>
                     </Link>
                     <Link href={`/action/${action.id}`} className={`flex gap-25 align-items-center discrete-link font-size-14px ${styles['action-link']}`}>
                       {t('pages:actions.visit_action')}
@@ -314,7 +340,7 @@ export default function Actions({
               </li>
             ))}
           </ul>
-          {filteredActions && filteredActions.length > collapsedActionCount ?
+          {rows && rows.length > collapsedActionCount ?
             <button
               type="button"
               className="flex gap-25 align-items-center smooth padding-50 margin-top-100 font-weight-500 line-height-100 font-size-14px"
@@ -324,7 +350,7 @@ export default function Actions({
             >
               {expanded
                 ? <>{t('pages:actions.show_fewer')} <IconChevronUp width={20} height={20} style={{ minWidth: '20px' }} aria-hidden="true" /></>
-                : <>{t('pages:actions.show_all', { count: filteredActions.length })} <IconChevronDown width={20} height={20} style={{ minWidth: '20px' }} aria-hidden="true" /></>}
+                : <>{t('pages:actions.show_all', { count: rows.length })} <IconChevronDown width={20} height={20} style={{ minWidth: '20px' }} aria-hidden="true" /></>}
             </button>
             : null}
         </section>

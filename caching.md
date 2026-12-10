@@ -70,7 +70,7 @@ Key = arguments; "ctx" = the full `UserAccessContext` (per user, `null` for anon
 | `getCachedNationalGoals` (getNationalGoalMatches) | goal, rm + it, dataSeries | indicators, ctx | national goals with series |
 | `getCachedAction` (getOneAction) | action, goal, rm + it, dataSeries, org | id, ctx | action, fields, the effects on goals the viewer may see (series, goal scalars), iteration + roadmap (name, AC), comments, attachments |
 | `getCachedActions` (getActions) | action, goal, rm + it, dataSeries, org | ctx | all visible actions, same shape |
-| `getCachedActionSummaries` (getActionSummaries) | action, rm + it | ctx, orgId | list-card fields only (name, years, origin, fields, author); org landing and action list |
+| `getCachedActionSummaries` (getActionSummaries) | action, rm + it, org | ctx, orgId | list-card fields only (name, years, owning org, fields, author, the visible original of a copy, the number of orgs with a visible copy); org landing and action list |
 | `getCachedActionNeighbours` (getActionNeighbours) | action, rm + it, org | rootId, selfId, ctx | origin/copies with org name + geo, roadmap name, fields |
 | `clientSafeGetCachedActionOptions` | action, rm + it, org | ctx | id, name, org name, roadmap name |
 | `clientSafeGetCachedAllTags` | action, rm + it | ctx | distinct tag values |

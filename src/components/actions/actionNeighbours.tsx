@@ -1,4 +1,5 @@
 import { getActionNeighbours } from "@/fetchers";
+import { implementationCount } from "@/functions/actionFamilies";
 import { actionContentDiffers } from "@/functions/fields";
 import { iterationPath } from "@/functions/versionSlug";
 import serveTea from "@/lib/i18nServer";
@@ -10,7 +11,8 @@ import Link from "next/link";
  * Lists the other actions sharing this action's origin: the original (typically the
  * municipality's catalogue entry) and the other orgs' copies of it. Copies that have
  * drifted from the original are marked, which is the seed of the future sync offer.
- * Renders nothing for actions without neighbours.
+ * Renders nothing for actions without neighbours. The action lists link here (`#neighbours`)
+ * from an original's number of implementations.
  */
 export default async function ActionNeighbours({ action }: { action: Action }) {
   const [t, neighbours] = await Promise.all([
@@ -25,12 +27,13 @@ export default async function ActionNeighbours({ action }: { action: Action }) {
   const selfDiffers = origin ? actionContentDiffers(action, origin) : false;
 
   return (
-    <section className="margin-block-300" data-testid="action-neighbours">
+    <section id="neighbours" className="margin-block-300" data-testid="action-neighbours">
       <h2 className="margin-block-100 padding-bottom-50" style={{ borderBottom: '1px solid var(--gray)' }}>{t("pages:action.neighbours_label")}</h2>
       <p className="margin-block-50" style={{ color: 'gray' }}>
         {origin
           ? t("pages:action.neighbours_copy_description", { origin: origin.org.name })
-          : t("pages:action.neighbours_origin_description", { count: neighbours.length })}
+          // Counted like the lists count an original's implementations: the orgs, not the copies
+          : t("pages:action.neighbours_origin_description", { count: implementationCount(neighbours.map(neighbour => neighbour.org.id)) })}
         {selfDiffers ? ` ${t("pages:action.neighbours_self_differs")}` : null}
       </p>
       <ul className="padding-0 margin-0" style={{ listStyle: 'none' }}>

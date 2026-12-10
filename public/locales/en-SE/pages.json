@@ -11,7 +11,7 @@
     "no_effect": "No specified $t(common:effect_other)",
     "shared_database_note": "Part of the shared action database: visible to everyone, edited by the owning organization's managers.",
     "neighbours_label": "Neighbouring actions",
-    "neighbours_copy_description": "This action is a copy of {{origin}}'s original. The original and other organizations' copies of the same action are listed here.",
+    "neighbours_copy_description": "This action is a copy. The original belongs to {{origin}}. The original and other organizations' copies of the same action are listed here.",
     "neighbours_origin_description_one": "{{count}} organization has a copy of this action.",
     "neighbours_origin_description_other": "{{count}} organizations have copies of this action.",
     "neighbours_self_differs": "This copy differs from the original.",
@@ -48,10 +48,14 @@
     "shown_results": "Showing $t(common:count.action)",
     "title": "Title",
     "visit_action": "Visit $t(common:action_definite_one)",
-    "neighbour_badge_one": "+{{count}} organization",
-    "neighbour_badge_other": "+{{count}} organizations",
-    "neighbour_badge_title": "The same action exists at other organizations",
-    "read_only": "Read only"
+    "read_only": "Read only",
+    "copy": "Copy",
+    "copy_of": "Copy · original at {{org}}",
+    "copy_of_title": "View the original",
+    "implementations_one": "Exists at {{count}} organization",
+    "implementations_other": "Exists at {{count}} organizations",
+    "implementations_title": "Show the organizations that have a copy of this action",
+    "owner": "Organization"
   },
   "common": {
     "external_resources": "External resources"
