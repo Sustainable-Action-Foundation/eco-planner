@@ -37,6 +37,8 @@ The national scenario comes from a LEAP energy model; its goals are identified b
 | `Point` | point sources (process industry, nuclear, data centres) have no honest scaler: as is, or zero |
 
 - Only direct matches are mapped: the same quantity, or an exact sum of LEAP rows. Proxies (employment, land area, emission totals) are left out to keep assumptions few.
+- A working-machine sector's fuel shares ("Elandel", "Dieselandel") are `Copy`; only its "Energibehov" scales with the sector's energy use.
+- The curated catalog maps solar (and, without a production table, wind) production goals to installed-capacity statistics. `LocalScale` cancels the goal's unit, so such a copy is megawatts under a goal named yearly production. The form does this; the area-copy scripts can refuse it (`CopyOptions.sameQuantity`, `--same-quantity`) and fall back to the rule's production ratio, which keeps TWh.
 - `leapSuggestedRecipes.ts` builds a per-year method (`goal .* extend(year, local) ./ extend(year, national)`) and a latest-value method from each rule.
 - The rules apply only when the copied goal comes from a roadmap of type `NATIONAL` (`SuggestedRecipeContext.nationalScenario`). They must not fire for arbitrary goals with LEAP-like indicators.
 - Municipal workhorses: SCB's municipal and regional energy statistics (`TAB3654` final use by consumer category and fuel, `TAB3451` electricity production, `TAB3452` district heating) and Trafa's vehicle tables. Energimyndigheten's own API is almost entirely national.
