@@ -8,15 +8,21 @@ import { RoadmapType } from "@/lib/prisma/generated";
 import PendingLink from "@/components/generic/links/pendingLink";
 import { IconInfoCircle } from "@tabler/icons-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 /**
- * The way from a goal into one of the user's own roadmaps: a copy started
- * from this goal (its series is what the suggested methods scale, its fields
- * seed the form; see `getGoalPrefill`). A national goal the curated catalog
- * can measure locally instead gets one link per org of the user's with a geo
- * area and data for the statistic, the same copy link as the org landing
- * page's card. Without a roadmap version to put a copy in, the section says
- * a roadmap is needed first instead of offering the links.
+ * A quiet note under the goal page's graph, for the two things the graph
+ * toolbar's "use" button (`UseGoalLink`, a plain copy started from the goal)
+ * does not say. The page renders it only for signed-in viewers who cannot
+ * edit the goal:
+ *
+ * - A national goal the curated catalog can measure locally gets one link per
+ *   org of the user's with a geo area and data for the statistic, the same
+ *   copy link as the org landing page's card (see `getGoalPrefill`).
+ * - Without a roadmap version to put a copy in there is no toolbar button
+ *   either; the note says a roadmap is needed first.
+ *
+ * Any other goal gets nothing: the toolbar button is the whole offer.
  */
 export default async function UseGoalInRoadmap({
   goal,
@@ -32,48 +38,35 @@ export default async function UseGoalInRoadmap({
 
   if (!canCreateGoals) {
     return (
-      <section className="margin-block-100 padding-100 smooth" style={{ border: '1px solid var(--gray-80)' }}>
-        <h2 className="margin-top-0 margin-bottom-25 font-weight-600" style={{ fontSize: '1.25rem' }}>
-          {t("pages:goal.use_in_roadmap.heading")}
-        </h2>
-        <p className="flex gap-50 align-items-center margin-block-0 color-gray">
-          <IconInfoCircle aria-hidden="true" width={20} height={20} style={{ minWidth: '20px' }} />
-          <span>
-            {t("pages:goal.use_in_roadmap.no_roadmap")}{" "}
-            <Link href="/roadmap/create">{t("pages:goal.use_in_roadmap.create_roadmap")}</Link>
-          </span>
-        </p>
-      </section>
+      <UseNote testId="goal-use-no-roadmap">
+        {t("pages:goal.use_in_roadmap.no_roadmap")}{" "}
+        <Link href="/roadmap/create" className="white-space-nowrap">{t("pages:goal.use_in_roadmap.create_roadmap")}</Link>
+      </UseNote>
     );
   }
 
   const local = roadmapType === RoadmapType.NATIONAL ? await localTargets(goal, t) : [];
-  const href = `/goal/create?from=${encodeURIComponent(goal.id)}`;
+  if (local.length === 0) return null;
 
   return (
-    <section className="margin-block-100 padding-100 smooth" style={{ border: '1px solid var(--gray-80)' }}>
-      <h2 className="margin-top-0 margin-bottom-25 font-weight-600" style={{ fontSize: '1.25rem' }}>
-        {local.length > 0 ? t("pages:goal.use_locally.heading") : t("pages:goal.use_in_roadmap.heading")}
-      </h2>
-      <p className="margin-top-0 margin-bottom-100 color-gray">
-        {local.length > 0
-          ? t("pages:goal.use_locally.description", { series: local[0].seriesName })
-          : t("pages:goal.use_in_roadmap.description")}
-      </p>
-      <div className="flex gap-50 flex-wrap-wrap">
-        {local.length > 0
-          ? local.map(target => (
-            <PendingLink key={target.orgId} className="button round color-purewhite seagreen font-weight-500 display-inline-flex align-items-center gap-50" href={target.href}>
-              {local.length > 1 ? t("pages:goal.use_locally.link_org", { org: target.orgName }) : t("pages:goal.use_locally.link")}
-            </PendingLink>
-          ))
-          : (
-            <PendingLink className="button round color-purewhite seagreen font-weight-500 display-inline-flex align-items-center gap-50" href={href}>
-              {t("pages:goal.use_locally.link")}
-            </PendingLink>
-          )}
-      </div>
-    </section>
+    <UseNote testId="goal-use-locally">
+      {t("pages:goal.use_locally.description", { series: local[0].seriesName })}
+      {local.map(target => (
+        <PendingLink key={target.orgId} className="display-inline-flex align-items-center gap-25 margin-left-50 font-weight-500" href={target.href} iconSize={16}>
+          {local.length > 1 ? t("pages:goal.use_locally.link_org", { org: target.orgName }) : t("pages:goal.use_locally.link")}
+        </PendingLink>
+      ))}
+    </UseNote>
+  );
+}
+
+/** One line of small gray text led by an info icon: reads as a footnote to the graph above it, not as a section of its own. */
+function UseNote({ testId, children }: { testId: string, children: ReactNode }) {
+  return (
+    <p className="flex gap-50 align-items-flex-start margin-top-50 margin-bottom-0 font-size-14px color-gray" data-testid={testId}>
+      <IconInfoCircle aria-hidden="true" width={18} height={18} style={{ minWidth: '18px', marginTop: '.1rem' }} />
+      <span>{children}</span>
+    </p>
   );
 }
 

@@ -24,7 +24,11 @@ import { useClientState } from "@/functions/useClientState";
 
 type TimestampedValue = { timestamp: Date; value: number };
 
-/** The toolbar's way into the user's own roadmaps: a copy started from this goal (the panel below the graph says more). */
+/**
+ * The toolbar's way into the user's own roadmaps: a copy started from this goal. On most goal
+ * pages it is the only such offer, so its tooltip carries the explanation; the note under the
+ * graph (`UseGoalInRoadmap`) only adds a national goal's local statistics.
+ */
 function UseGoalLink({ href }: { href: string }) {
   const { t } = useTranslation("graphs");
   return (
