@@ -57,9 +57,15 @@ export type Roadmap = Prisma.RoadmapsGetPayload<{
   include: typeof roadmapInclusionSelection
 }>;
 
-export type RoadmapIteration = Prisma.RoadmapIterationsGetPayload<{
+/** A roadmap version as `roadmapIterationInclusionSelection` reads it */
+export type RoadmapIterationRow = Prisma.RoadmapIterationsGetPayload<{
   include: ReturnType<typeof roadmapIterationInclusionSelection>
 }>;
+
+/** A roadmap version as its readers return it: its actions carry their number of implementations */
+export type RoadmapIteration = Omit<RoadmapIterationRow, "actions"> & {
+  actions: WithImplementations<RoadmapIterationRow["actions"][number]>[],
+};
 
 export type ClientRoadmapIteration = Prisma.RoadmapIterationsGetPayload<{
   select: ReturnType<typeof clientSafeRoadmapIterationSelection>
@@ -112,10 +118,25 @@ export type Action = Prisma.ActionsGetPayload<{
   include: ReturnType<typeof actionInclusionSelection>
 }>;
 
+/**
+ * An action as its reader returns it once the counted copies (`actionFamilySelection`) have
+ * become a number (`withImplementations`).
+ */
+type WithImplementations<T> = Omit<T, "derived_actions"> & {
+  /** For an original: how many orgs hold a copy the viewer may see (`implementationCount`) */
+  implementations: number,
+};
+
+/**
+ * What a list row knows of an action's family. `origin_action` is the original of a copy when
+ * the viewer may see it: null for an original, and for a copy of a hidden one.
+ */
+export type ActionFamilyInfo = Pick<ActionSummary, "id" | "origin_action_id" | "origin_action" | "implementations">;
+
 /** An action as the action list shows it */
-export type ActionSummary = Prisma.ActionsGetPayload<{
-  select: typeof actionSummarySelection
-}>;
+export type ActionSummary = WithImplementations<Prisma.ActionsGetPayload<{
+  select: ReturnType<typeof actionSummarySelection>
+}>>;
 
 export type Effect = Prisma.EffectsGetPayload<{
   include: ReturnType<typeof effectInclusionSelection>

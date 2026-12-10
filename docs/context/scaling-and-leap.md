@@ -5,7 +5,7 @@ Builds on [data-series-and-recipes.md](data-series-and-recipes.md) and [external
 ## One path for starting from another goal
 - "Use this goal in my roadmap" is always a link to the goal form with a prefill: `/goal/create?from=<goalId>`, plus `org=` and `series=<ref>` when a local statistic should anchor it. Do not build a separate dialog or a second prefill mechanism.
 - `getGoalPrefill` in `src/fetchers/resolveSeriesRef.ts` resolves the link into a `GoalPrefill`: the historical series, the copied goal's series as a linked variable (the "parent"), copy fields, and local statistics per area the user can edit (`byArea`).
-- Entry points: the `UseGoalInRoadmap` panel on goal pages (`src/components/pages/sections/useGoalInRoadmap.tsx`), the national goals section on the org landing, "copy all" (`copyAllNationalGoals.tsx`, sequential posts to `/api/goal`), and the curated data entry page.
+- Entry points: the "use" button in the goal page's graph toolbar (`UseGoalLink` in `src/components/graph/graphs/goal/container.tsx`), the note under that graph for a national goal with local statistics (`src/components/pages/sections/useGoalInRoadmap.tsx`), the national goals section on the org landing, "copy all" (`copyAllNationalGoals.tsx`, sequential posts to `/api/goal`), and the curated data entry page.
 - Wording in these sections avoids the plural "ni/er" register: "Använd i färdplan".
 
 ## Suggested methods
@@ -37,6 +37,8 @@ The national scenario comes from a LEAP energy model; its goals are identified b
 | `Point` | point sources (process industry, nuclear, data centres) have no honest scaler: as is, or zero |
 
 - Only direct matches are mapped: the same quantity, or an exact sum of LEAP rows. Proxies (employment, land area, emission totals) are left out to keep assumptions few.
+- A working-machine sector's fuel shares ("Elandel", "Dieselandel") are `Copy`; only its "Energibehov" scales with the sector's energy use.
+- The curated catalog maps solar (and, without a production table, wind) production goals to installed-capacity statistics. `LocalScale` cancels the goal's unit, so such a copy is megawatts under a goal named yearly production. The form does this; the area-copy scripts can refuse it (`CopyOptions.sameQuantity`, `--same-quantity`) and fall back to the rule's production ratio, which keeps TWh.
 - `leapSuggestedRecipes.ts` builds a per-year method (`goal .* extend(year, local) ./ extend(year, national)`) and a latest-value method from each rule.
 - The rules apply only when the copied goal comes from a roadmap of type `NATIONAL` (`SuggestedRecipeContext.nationalScenario`). They must not fire for arbitrary goals with LEAP-like indicators.
 - Municipal workhorses: SCB's municipal and regional energy statistics (`TAB3654` final use by consumer category and fuel, `TAB3451` electricity production, `TAB3452` district heating) and Trafa's vehicle tables. Energimyndigheten's own API is almost entirely national.

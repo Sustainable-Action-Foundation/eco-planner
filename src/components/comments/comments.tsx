@@ -7,13 +7,20 @@ import type { FocusEventHandler, InputEventHandler } from "react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import formSubmitter from "@/functions/formSubmitter";
 import { displayName } from "@/functions/personName";
 import { useIsClient } from "@/functions/useClientState";
 import HydratedForm from "@/components/form/hydratedForm";
 
-export default function Comments({ comments, objectId }: { comments?: (CommentModel & { author: { id: string, username: string, first_name?: string | null, last_name?: string | null } | null })[], objectId: string }) {
+export default function Comments({ comments, objectId, signedIn }: {
+  comments?: (CommentModel & { author: { id: string, username: string, first_name?: string | null, last_name?: string | null } | null })[],
+  objectId: string,
+  /** Whether the viewer has an account to comment with; visitors get a link to the login instead of the form */
+  signedIn: boolean,
+}) {
   const { t } = useTranslation(["components", "common"]);
+  const pathname = usePathname();
   // Timestamps are shown in the viewer's time zone and relative to now; the server knows neither
   const isClient = useIsClient();
 
@@ -81,14 +88,21 @@ export default function Comments({ comments, objectId }: { comments?: (CommentMo
   return (
     <div className="container-text">
         <h2>{t("components:comments.comment_count", { count: comments?.length ?? 0 })}</h2>
-        <HydratedForm onSubmit={handleSubmit}>
-          <span className={styles.textarea} role="textbox" id="comment-text" contentEditable={true} aria-label={t("components:comments.add_comment")} aria-placeholder={t("components:comments.add_comment")} onInput={handleInput} onBlur={handleBlur} ref={spanRef}></span>
-          <input type="hidden" name="comment" id="comment" value={editedContent} />
-          <div className="display-flex justify-content-flex-end gap-50 padding-block-50">
-            <button type="button" disabled={!editedContent} className={`${styles.button} ${styles.cancel}`} onClick={removeText}>{t("common:tsx.cancel")}</button>
-            <button type="submit" disabled={!editedContent} className={`${styles.button} ${styles.comment}`}>{t("components:comments.send")}</button>
-          </div>
-        </HydratedForm>
+        {signedIn ?
+          <HydratedForm onSubmit={handleSubmit}>
+            <span className={styles.textarea} role="textbox" id="comment-text" contentEditable={true} aria-label={t("components:comments.add_comment")} aria-placeholder={t("components:comments.add_comment")} onInput={handleInput} onBlur={handleBlur} ref={spanRef}></span>
+            <input type="hidden" name="comment" id="comment" value={editedContent} />
+            <div className="display-flex justify-content-flex-end gap-50 padding-block-50">
+              <button type="button" disabled={!editedContent} className={`${styles.button} ${styles.cancel}`} onClick={removeText}>{t("common:tsx.cancel")}</button>
+              <button type="submit" disabled={!editedContent} className={`${styles.button} ${styles.comment}`}>{t("components:comments.send")}</button>
+            </div>
+          </HydratedForm>
+          :
+          // Commenting takes an account (the API answers 401 without one), so visitors get the way in instead of a form
+          <p style={{ color: 'gray' }} data-testid="comment-login-prompt">
+            {t("components:comments.login_to_comment")}{" "}
+            <Link href={`/login?from=${encodeURIComponent(pathname)}`}>{t("common:tsx.login")}</Link>
+          </p>}
         {comments?.map((comment) => (
           <div key={comment.id}>
             <div className="flex align-items-center gap-50 margin-top-200">

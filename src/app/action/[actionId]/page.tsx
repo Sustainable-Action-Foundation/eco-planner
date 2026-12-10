@@ -156,7 +156,7 @@ export default async function Page(props: { params: Promise<{ actionId: string }
         <ActionNeighbours action={action} />
 
         <section className="margin-block-300">
-          {/* Same header row as the goal page's action and effect sections */}
+          {/* The heading with the list's add button beside it (the goal page has its add links as plus rows under the lists instead) */}
           <div
             className='margin-bottom-100 padding-bottom-50 flex justify-content-space-between align-items-center gap-100 flex-wrap-wrap'
             style={{ borderBottom: '1px solid var(--gray)' }}>
@@ -181,7 +181,7 @@ export default async function Page(props: { params: Promise<{ actionId: string }
       </section>
 
       <section className="margin-block-500">
-        <Comments comments={action.comments} objectId={action.id} />
+        <Comments comments={action.comments} objectId={action.id} signedIn={!!accessContext} />
       </section>
     </>
   );

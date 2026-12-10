@@ -19,6 +19,14 @@ The same action often exists in several orgs, for example a municipality's catal
 - One level only: an origin never has an origin. The API (`originActionId` on `/api/action`) resolves a link to a copy into that copy's origin, refuses self-links, and refuses to turn an action that already has copies into a copy.
 - `parent_action_id` is something else: version inheritance within a roadmap. Do not reuse it for copies.
 - Linked actions are "neighbours" ("Grannåtgärder") in the UI. `getActionNeighbours` (`src/fetchers/getActionNeighbours.ts`) lists the original and the other copies the viewer may see.
+- An original and its copies are a family. A list that mixes orgs (`/actions`) shows one row per family; a list of one org's own actions (the org landing, a roadmap version) keeps that org's copies as rows.
+  - Folding happens in the list, among the rows that match the current search and filters (`foldActionFamilies` in `src/functions/actionFamilies.ts`): a copy is left to its original's row when the original matches too, and stays a row of its own when the original does not match or is not in the viewer's list.
+  - Every number in the list section counts rows: "search among N" is the rows without a filter, "showing N" the rows with the current one.
+  - A row names its family, in every list: a copy says which org has its original and links to it; an original says how many orgs have a copy ("Finns hos N organisationer") and links to its neighbours section (`#neighbours`).
+- The family follows the viewer everywhere. A copy the viewer may not see is neither listed nor counted, and a hidden original is not named (the copy then only says "Kopia").
+  - Which copies count is decided in one place: `countedCopiesSelection` in `src/fetchers/inclusionSelectors.ts`. The readers that list actions (`getActionSummaries`, the roadmap version readers) select it through `actionFamilySelection` and return a number instead of the copies (`withImplementations`; `implementationCount` counts orgs, not copies).
+  - The row's family line is one component, `ActionFamilyLine` (`src/components/actions/actionFamilyLine.tsx`).
+  - The neighbours section counts the orgs among the neighbours it lists, so it agrees with the list for as long as both go by `visibleActionsWHERE`.
 - A drift marker shows when a copy's content differs from its original (`actionContentDiffers`): name, years, or a field group present on the copy. Headers only the original carries are extra information there, not drift.
 - Why: an org wants to see who else has the same action and to keep wording in step. Copies may still diverge on purpose.
 
@@ -29,6 +37,14 @@ The shape that imports follow:
 - A municipality-level org owns the originals, and the originals carry the list of responsible bodies back as fields.
 - `scripts/prisma/backfill-action-origins.ts` (planner in `scripts/lib/actionOrigins.ts`) clusters existing copies by the catalogue's own action number, creates the originals and links the copies. It is idempotent, can emit SQL for one transaction (`--sql`), and takes a list of municipality configs to extend for the next import.
 - Bulk writes follow the pattern in [schema-and-migrations.md](schema-and-migrations.md#bulk-writes).
+
+## Importing a workshop's actions
+A workshop's reviewed action list becomes one roadmap per org, planned from files as SQL with an undo and a report.
+- `scripts/prisma/import-workshop-actions.ts` (planner in `scripts/lib/workshopImport.ts`, the known workshops and their orgs in `scripts/lib/workshops.ts`). Every action carries the workshop's tag; a row's goals become number-less effects on scaled copies of the national goals placed in the same roadmap (`--scale-goals`, `--copy-goals`), never on the national goals themselves.
+- A draft shared with the org by default. `--published --sharing public` shows the roadmap, its goals, actions, effects and tags to anyone at once, so it is a decision, not a default.
+- Ids derive from the workshop, the org and the row's number. That is what lets another plan point at an action before it exists: a row's "Ursprung-id" is linked only if that action is there when the SQL runs.
+- `scripts/prisma/plan-workshop-originals.ts` (planner in `scripts/lib/workshopOriginals.ts`) gives a workshop's per-org sets originals owned by an org of their own and links the existing actions to them. Where the originals live decides who sees them: in a draft roadmap only its editors do, and a copy then shows neighbours only to those who can see them; without a roadmap they are public at once.
+- A viewer who sees some copies but not the original gets the neighbours section worded as if the action they are on were the original ("1 organisation har en kopia …"). Known, not fixed.
 
 ## Direction, not yet in code
 - Offering to sync a copy from its original, and "copy to my org" from the action page.
