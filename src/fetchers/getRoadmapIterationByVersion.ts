@@ -7,7 +7,8 @@ import { boundedFill, uncachedFallback } from "@/fetchers/cacheFallback";
 import { visibleRoadmapIterationsWHERE } from "@/lib/accessFilters";
 import { goalSorter } from "@/lib/sorters";
 import { prisma } from "@/lib/prisma";
-import type { RoadmapIteration, UserAccessContext } from "@/types";
+import { withImplementations } from "@/functions/actionFamilies";
+import type { RoadmapIteration, RoadmapIterationRow, UserAccessContext } from "@/types";
 import { cacheTag } from "next/cache";
 
 /**
@@ -35,7 +36,7 @@ async function getCachedRoadmapIterationByVersion(roadmapId: string, version: nu
   cacheTag('database', 'roadmap', 'roadmapIteration', 'goal', 'action', 'dataSeries', 'org');
 
   return boundedFill("getCachedRoadmapIterationByVersion", async () => {
-    let iteration: RoadmapIteration | null;
+    let iteration: RoadmapIterationRow | null;
     if (version === "latest") {
       // Latest non-draft iteration; drafts are never "latest" even for users who may see them
       iteration = await prisma.roadmapIterations.findFirst({
@@ -46,7 +47,7 @@ async function getCachedRoadmapIterationByVersion(roadmapId: string, version: nu
         },
         orderBy: { version: "desc" },
         include: roadmapIterationInclusionSelection(accessContext),
-      }) satisfies RoadmapIteration | null;
+      });
     }
     else {
       iteration = await prisma.roadmapIterations.findUnique({
@@ -56,11 +57,12 @@ async function getCachedRoadmapIterationByVersion(roadmapId: string, version: nu
           AND: [visibleRoadmapIterationsWHERE(accessContext)],
         },
         include: roadmapIterationInclusionSelection(accessContext),
-      }) satisfies RoadmapIteration | null;
+      });
     }
 
     iteration?.goals.sort(goalSorter);
 
-    return withoutHiddenSources(iteration);
+    // Only the number of implementations leaves the reader, not the copies it was counted from
+    return withoutHiddenSources(iteration && { ...iteration, actions: iteration.actions.map(withImplementations) });
   });
 };

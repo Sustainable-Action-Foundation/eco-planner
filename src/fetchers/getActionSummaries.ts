@@ -2,16 +2,19 @@ import "server-only";
 import { actionSummarySelection } from "@/fetchers/inclusionSelectors";
 import { getUserAccessContext } from "@/fetchers/getUserAccessContext";
 import { boundedFill, uncachedFallback } from "@/fetchers/cacheFallback";
+import { withImplementations } from "@/functions/actionFamilies";
 import { listedActionsWHERE } from "@/lib/accessFilters";
 import { prisma } from "@/lib/prisma";
 import type { ActionSummary, UserAccessContext } from "@/types";
 import { cacheTag } from "next/cache";
 
 /**
- * The visible actions as the action list cards show them (name, years, origin, fields, author),
- * optionally only those owned by one org. Unlike `getActions` this leaves out effects, series,
- * comments and the roadmap, which the list never reads: for the biggest org that is most of the
- * page's payload.
+ * The visible actions as the action list cards show them (name, years, owning org, fields, author,
+ * and the family: the original of a copy, the number of implementations of an original),
+ * optionally only those owned by one org. The family is read with the viewer's access like the
+ * list: a hidden original or copy is neither named nor counted. Unlike `getActions` this leaves
+ * out effects, series, comments and the roadmap, which the list never reads: for the biggest org
+ * that is most of the page's payload.
  *
  * Returns an empty array if none are found or on error.
  * @param orgId Only actions owned by this org; all visible actions when omitted
@@ -28,13 +31,15 @@ export async function getActionSummaries(orgId?: string, options: { asVisitor?: 
  */
 async function getCachedActionSummaries(accessContext: UserAccessContext | null, orgId: string | null): Promise<ActionSummary[]> {
   'use cache';
-  // Visibility comes from roadmap access and iteration status, so those tags too
-  cacheTag('database', 'action', 'roadmap', 'roadmapIteration');
+  // Visibility comes from roadmap access and iteration status, so those tags too; `org` for the owners' names
+  cacheTag('database', 'action', 'roadmap', 'roadmapIteration', 'org');
 
   return boundedFill("getCachedActionSummaries", async () => {
-    return await prisma.actions.findMany({
+    const actions = await prisma.actions.findMany({
       where: listedActionsWHERE(accessContext, orgId),
-      select: actionSummarySelection,
+      select: actionSummarySelection(accessContext),
     });
+    // Only the number leaves the reader, not the copies it was counted from
+    return actions.map(withImplementations);
   });
 }

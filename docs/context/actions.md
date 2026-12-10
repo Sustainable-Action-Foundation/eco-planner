@@ -19,6 +19,14 @@ The same action often exists in several orgs, for example a municipality's catal
 - One level only: an origin never has an origin. The API (`originActionId` on `/api/action`) resolves a link to a copy into that copy's origin, refuses self-links, and refuses to turn an action that already has copies into a copy.
 - `parent_action_id` is something else: version inheritance within a roadmap. Do not reuse it for copies.
 - Linked actions are "neighbours" ("Grannåtgärder") in the UI. `getActionNeighbours` (`src/fetchers/getActionNeighbours.ts`) lists the original and the other copies the viewer may see.
+- An original and its copies are a family. A list that mixes orgs (`/actions`) shows one row per family; a list of one org's own actions (the org landing, a roadmap version) keeps that org's copies as rows.
+  - Folding happens in the list, among the rows that match the current search and filters (`foldActionFamilies` in `src/functions/actionFamilies.ts`): a copy is left to its original's row when the original matches too, and stays a row of its own when the original does not match or is not in the viewer's list.
+  - Every number in the list section counts rows: "search among N" is the rows without a filter, "showing N" the rows with the current one.
+  - A row names its family, in every list: a copy says which org has its original and links to it; an original says how many orgs have a copy ("Finns hos N organisationer") and links to its neighbours section (`#neighbours`).
+- The family follows the viewer everywhere. A copy the viewer may not see is neither listed nor counted, and a hidden original is not named (the copy then only says "Kopia").
+  - Which copies count is decided in one place: `countedCopiesSelection` in `src/fetchers/inclusionSelectors.ts`. The readers that list actions (`getActionSummaries`, the roadmap version readers) select it through `actionFamilySelection` and return a number instead of the copies (`withImplementations`; `implementationCount` counts orgs, not copies).
+  - The row's family line is one component, `ActionFamilyLine` (`src/components/actions/actionFamilyLine.tsx`).
+  - The neighbours section counts the orgs among the neighbours it lists, so it agrees with the list for as long as both go by `visibleActionsWHERE`.
 - A drift marker shows when a copy's content differs from its original (`actionContentDiffers`): name, years, or a field group present on the copy. Headers only the original carries are extra information there, not drift.
 - Why: an org wants to see who else has the same action and to keep wording in step. Copies may still diverge on purpose.
 

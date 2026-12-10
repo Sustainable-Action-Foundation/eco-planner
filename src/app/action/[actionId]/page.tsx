@@ -181,7 +181,7 @@ export default async function Page(props: { params: Promise<{ actionId: string }
       </section>
 
       <section className="margin-block-500">
-        <Comments comments={action.comments} objectId={action.id} />
+        <Comments comments={action.comments} objectId={action.id} signedIn={!!accessContext} />
       </section>
     </>
   );

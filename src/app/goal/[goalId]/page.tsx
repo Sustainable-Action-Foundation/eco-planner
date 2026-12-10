@@ -348,7 +348,7 @@ export default async function Page(
       </section>
 
       <section className="margin-block-500">
-        <Comments comments={goal.comments} objectId={goal.id} />
+        <Comments comments={goal.comments} objectId={goal.id} signedIn={!!accessContext} />
       </section>
 
     </>

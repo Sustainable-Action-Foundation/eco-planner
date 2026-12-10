@@ -1,0 +1,18 @@
+/* The family line of an action row: a copy's original, or an original's number of implementations */
+.line {
+    max-width: 100%;
+    font-size: .8rem;
+    color: var(--gray-30);
+    text-decoration: none;
+}
+
+.line > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+a.line:hover > span,
+a.line:focus-visible > span {
+    text-decoration: underline;
+}

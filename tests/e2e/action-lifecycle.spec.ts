@@ -2,7 +2,7 @@ import type { Page } from "playwright/test";
 import path from "node:path";
 import { cwd } from "node:process";
 import { expect, test } from "../lib/fixtures";
-import { createAction, createGoal, createIteration } from "../lib/api";
+import { createAction, createGoal, createIteration, deleteAction, Seed } from "../lib/api";
 import { confirmDelete, fillManualDataSeries, gridCellValue, openCreate, pickIterationInActionForm, pickSingleSearchOption, recordDialogs, reloadUntil, rewriteManualDataSeries, submitForm, visible } from "../lib/forms";
 import { iterationPath } from "../../src/functions/versionSlug";
 
@@ -184,6 +184,20 @@ test.describe("Action lifecycle", () => {
     await expect(neighbours.getByRole("link", { name: copyName })).toBeVisible();
     await expect(neighbours.getByText("action.neighbour_origin_badge")).toHaveCount(0);
 
+    // The list of every org's actions shows the family as one row: the original, saying that an org has it
+    const rows = page.getByTestId("action-row").filter({ visible: true });
+    await page.goto(`/actions?search=${encodeURIComponent(sandbox.label)}`);
+    await reloadUntil(page, () => expect(rows.getByTestId("action-implementations")).toBeVisible({ timeout: 10_000 }), 60_000);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole("heading", { name: originName })).toBeVisible();
+    await expect(rows.getByTestId("action-implementations")).toHaveAttribute("href", `/action/${originId}#neighbours`);
+    await expect(rows.getByTestId("action-owner")).toHaveText(Seed.orgName);
+    // A search only the copy matches leaves it a row of its own, pointing at its original
+    await page.goto(`/actions?search=${encodeURIComponent(copyName)}`);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole("heading", { name: copyName })).toBeVisible();
+    await expect(rows.getByTestId("action-copy-of")).toHaveAttribute("href", `/action/${originId}`);
+
     // Unlinking from the copy's edit form clears the section on both pages
     await page.goto(`/action/${copyId}/edit`);
     await visible(page, "form").getByRole("button", { name: "action.origin_unlink" }).click();
@@ -288,6 +302,25 @@ test.describe("Action lifecycle", () => {
       await expect(foreignRows).toContainText("effect.impact_types.delta", { timeout: 2_000 });
     });
     await expect(foreignRows).toContainText("7.0");
+  });
+
+  test("A visitor gets a way to log in instead of the comment form", async ({ browser, admin, sandbox }) => {
+    // In the shared action database, so that a visitor can open it
+    const actionId = await createAction(admin, undefined, { orgId: sandbox.orgId, name: `Open ${sandbox.label}` });
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    try {
+      const page = await context.newPage();
+      await page.goto(`/action/${actionId}`);
+      // Commenting takes an account: the form would only lead to a refused submit
+      const prompt = page.getByTestId("comment-login-prompt").filter({ visible: true });
+      await expect(prompt).toBeVisible({ timeout: 30_000 });
+      await expect(prompt.getByRole("link")).toHaveAttribute("href", `/login?from=${encodeURIComponent(`/action/${actionId}`)}`);
+      await expect(page.locator("#comment-text")).toHaveCount(0);
+    }
+    finally {
+      await context.close();
+      await deleteAction(admin, actionId);
+    }
   });
 
   test("Delete through the admin panel", async ({ page, admin, sandbox }) => {
