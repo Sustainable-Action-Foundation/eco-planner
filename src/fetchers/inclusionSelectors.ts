@@ -67,6 +67,7 @@ export const nameSelector = {
           name: true,
           id: true,
         },
+        orderBy: { id: "asc" },
       },
     },
   },
@@ -138,7 +139,7 @@ export const roadmapIterationInclusionSelection = (ctx: UserAccessContext | null
       data_series: { include: dataSeriesInclusionSelection(ctx) },
       historical: { include: dataSeriesInclusionSelection(ctx) },
       author: { select: { id: true, username: true, first_name: true, last_name: true } },
-      recipe_suggestions: true,
+      recipe_suggestions: { orderBy: { id: "asc" } },
     },
   },
   actions: {
@@ -146,6 +147,8 @@ export const roadmapIterationInclusionSelection = (ctx: UserAccessContext | null
       _count: { select: { effects: { where: visibleEffectsWHERE(ctx) } } },
       author: { select: { id: true, username: true, first_name: true, last_name: true } },
     },
+    // The action table shows them as fetched
+    orderBy: { id: "asc" },
   },
   comments: {
     include: {
@@ -192,6 +195,7 @@ export const clientSafeRoadmapIterationSelection = (ctx: UserAccessContext | nul
       historical: { include: dataSeriesInclusionSelection(ctx) },
       effects: {
         where: visibleEffectsWHERE(ctx),
+        orderBy: { action_id: "asc" },
         select: {
           action_id: true,
           goal_id: true,
@@ -207,6 +211,8 @@ export const clientSafeRoadmapIterationSelection = (ctx: UserAccessContext | nul
     },
   },
   actions: {
+    // The effect form's action picker shows them as fetched
+    orderBy: { id: "asc" },
     select: {
       id: true,
       name: true,
@@ -279,13 +285,15 @@ export const clientSafeMultiRoadmapSelection = {
 
 export const goalInclusionSelection = (ctx: UserAccessContext | null) => ({
   _count: { select: { effects: { where: visibleEffectsWHERE(ctx) } } },
-  recipe_suggestions: true,
+  // Listed first among the suggested methods, in this order
+  recipe_suggestions: { orderBy: { id: "asc" } },
   data_series: { include: dataSeriesInclusionSelection(ctx) },
   baseline: { include: dataSeriesInclusionSelection(ctx) },
   historical: { include: dataSeriesInclusionSelection(ctx) },
   effects: {
     // Only the effects of actions the viewer may see
     where: visibleEffectsWHERE(ctx),
+    orderBy: { action_id: "asc" },
     include: {
       data_series: { include: dataSeriesInclusionSelection(ctx) },
       action: {
@@ -347,6 +355,7 @@ export const relatedGoalSelection = (ctx: UserAccessContext | null) => ({
   baseline: { select: plottedSeriesSelection },
   effects: {
     where: visibleEffectsWHERE(ctx),
+    orderBy: { action_id: "asc" },
     select: {
       impact_type: true,
       data_series: { select: plottedSeriesSelection },
@@ -389,6 +398,8 @@ export const actionInclusionSelection = (ctx: UserAccessContext | null) => ({
   effects: {
     // Only the effects on goals the viewer may see
     where: visibleEffectsWHERE(ctx),
+    // The effect table shows them as fetched
+    orderBy: { goal_id: "asc" },
     include: {
       data_series: { include: dataSeriesInclusionSelection(ctx) },
       goal: {

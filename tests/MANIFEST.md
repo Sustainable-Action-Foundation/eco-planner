@@ -50,7 +50,7 @@ Both scripts pass `--pass-with-no-tests` so an empty layer is green rather than 
   EN0123_1, for `page.route` mocks and fetch stubs).
 - **CI** (`.github/workflows/build-and-publish.yaml`) runs `yarn test` on push/PR to `main` and
   `dev`; a failed test step blocks the image push. The docker test stack is
-  `docker/compose.testing.yaml` (mariadb + seed image + app).
+  `docker/compose.testing.yaml` (postgres + seed image + app).
 - **Config gotchas.** `locale: "cimode"` means UI text renders as i18n keys, so assert on keys
   (`home.title`), not prose. `fullyParallel` is off; `workers: "80%"`; `retries: 1`; e2e test
   timeout 90 s because goal-edit flows were slow on loaded CI webkit. Hidden Activity routes

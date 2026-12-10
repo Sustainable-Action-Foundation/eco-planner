@@ -45,7 +45,8 @@ export function dbTraceEnabled(): boolean {
 /** `SELECT Goals`, `INSERT DateRecords`, ... Falls back to the first word of the statement. */
 export function queryTarget(sql: string): string {
   const verb = (/^\s*(\w+)/.exec(sql)?.[1] ?? "?").toUpperCase();
-  const table = /\b(?:FROM|INTO|UPDATE)\s+(?:`[^`]+`\.)?`([^`]+)`/i.exec(sql)?.[1];
+  // Prisma writes PostgreSQL identifiers as "schema"."Table"
+  const table = /\b(?:FROM|INTO|UPDATE)\s+(?:"[^"]+"\.)?"([^"]+)"/i.exec(sql)?.[1];
   return table ? `${verb} ${table}` : verb;
 }
 

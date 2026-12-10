@@ -20,6 +20,7 @@ import { UnitFlags } from "@/types/enums";
 import type { DataSeriesVariable, ScalarVariable, SerializedRecipe } from "@/functions/recipe";
 import type { LeapNationalSource } from "@/lib/leapNationalSeries";
 import type { DateValues, DateValuesWithUnit } from "@/types";
+import { SQL_BEGIN, SQL_COMMIT, SQL_UTC_NOW, sqlDate, sqlNumber, sqlString } from "./sqlLiterals";
 
 export type NationalGoal = {
   id: string;
@@ -98,28 +99,21 @@ export function planGoalHistorical(goal: NationalGoal, source: LeapNationalSourc
   };
 }
 
-function sqlString(value: string | null): string {
-  return value === null ? "NULL" : `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
-}
-function sqlDate(isoIsh: string): string {
-  return sqlString(new Date(isoIsh).toISOString().slice(0, 10));
-}
-
 /** One transaction that stores every planned fill; the goal update is guarded so a goal filled meanwhile is left alone. */
 export function fillPlanToSql(plans: PlannedFill[]): string {
-  const lines: string[] = ["START TRANSACTION;"];
+  const lines: string[] = [SQL_BEGIN];
   for (const plan of plans) {
     for (const series of [plan.fetched, plan.historical]) {
-      lines.push(`INSERT INTO \`Recipes\` (\`id\`, \`recipe\`, \`org_id\`) VALUES (${sqlString(series.recipeId)}, ${sqlString(JSON.stringify(series.recipe))}, ${sqlString(plan.goal.orgId)});`);
-      lines.push(`INSERT INTO \`DataSeries\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`author_id\`, \`unit\`, \`recipe_used_id\`) VALUES (${sqlString(series.id)}, NOW(3), NOW(3), ${sqlString(plan.goal.orgId)}, ${sqlString(plan.goal.authorId)}, ${sqlString(series.unit)}, ${sqlString(series.recipeId)});`);
-      const rows = Object.entries(series.dateValues).map(([date, value]) => `(${sqlDate(date)}, ${value}, ${sqlString(series.id)})`);
-      if (rows.length > 0) lines.push(`INSERT INTO \`DateRecords\` (\`timestamp\`, \`value\`, \`data_series_id\`) VALUES ${rows.join(", ")};`);
+      lines.push(`INSERT INTO "Recipes" ("id", "recipe", "org_id") VALUES (${sqlString(series.recipeId)}, ${sqlString(JSON.stringify(series.recipe))}, ${sqlString(plan.goal.orgId)});`);
+      lines.push(`INSERT INTO "DataSeries" ("id", "created_at", "updated_at", "org_id", "author_id", "unit", "recipe_used_id") VALUES (${sqlString(series.id)}, ${SQL_UTC_NOW}, ${SQL_UTC_NOW}, ${sqlString(plan.goal.orgId)}, ${sqlString(plan.goal.authorId)}, ${sqlString(series.unit)}, ${sqlString(series.recipeId)});`);
+      const rows = Object.entries(series.dateValues).map(([date, value]) => `(${sqlDate(date)}, ${sqlNumber(value)}, ${sqlString(series.id)})`);
+      if (rows.length > 0) lines.push(`INSERT INTO "DateRecords" ("timestamp", "value", "data_series_id") VALUES ${rows.join(", ")};`);
     }
     // The historical recipe reads the fetched series (Prisma's implicit relation table: A = DataSeries, B = Recipes)
-    lines.push(`INSERT INTO \`_source_data_series\` (\`A\`, \`B\`) VALUES (${sqlString(plan.fetched.id)}, ${sqlString(plan.historical.recipeId)});`);
-    lines.push(`UPDATE \`Goals\` SET \`historical_id\` = ${sqlString(plan.historical.id)} WHERE \`id\` = ${sqlString(plan.goal.id)} AND \`historical_id\` IS NULL;`);
+    lines.push(`INSERT INTO "_source_data_series" ("A", "B") VALUES (${sqlString(plan.fetched.id)}, ${sqlString(plan.historical.recipeId)});`);
+    lines.push(`UPDATE "Goals" SET "historical_id" = ${sqlString(plan.historical.id)} WHERE "id" = ${sqlString(plan.goal.id)} AND "historical_id" IS NULL;`);
   }
-  lines.push("COMMIT;");
+  lines.push(SQL_COMMIT);
   return lines.join("\n") + "\n";
 }
 

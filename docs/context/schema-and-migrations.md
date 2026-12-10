@@ -2,12 +2,27 @@
 
 Naming rules for models and fields are in [domain-model.md](domain-model.md#naming-in-the-schema).
 
+## The database itself
+PostgreSQL (17 in the test and staging stacks), reached through `@prisma/adapter-pg` (`src/lib/prisma/postgres-adapter.ts`). What the app assumes about it, and what follows from it being PostgreSQL:
+
+- **UTF8 and a linguistic collation.** `ORDER BY` on names follows the database's collation. The stacks create theirs with `en_US.UTF-8`: case-insensitive, å and ä next to a, ö next to o. The `C` collation is byte order (capitals first, å ä ö after z, punctuation in odd places); do not use it. Lists that should be in Swedish alphabetical order are sorted in the app (`localeCompare("sv")`, `src/lib/sorters.ts`), never by relying on the database.
+- **Time zone UTC.** Timestamps are `timestamp(3)` without time zone and hold UTC. Prisma sends and reads them as UTC whatever the server or the app process is set to. Column defaults (`CURRENT_TIMESTAMP`) follow the server's `TimeZone`, so SQL that does not go through Prisma writes `now() AT TIME ZONE 'UTC'` (`SQL_UTC_NOW` in `scripts/lib/sqlLiterals.ts`), and the stacks start the server with `timezone=UTC`.
+- **`DateRecords.timestamp` is a `DATE`** and reads back as UTC midnight, which the app insists on (`isISOIshDate`). `yarn tsx --conditions=react-server scripts/prisma/check-date-roundtrip.ts` checks this, the timestamps and the server's time zone against a database; run it under `TZ=Europe/Stockholm` and `TZ=UTC` after changing the adapter, the driver or the column.
+- **Text is compared exactly**: case, accents and trailing spaces all count, also for unique indexes. Keys are normalised where they enter (`normalizeEmail`, `usernameKey` with the `username_lower` column); names that people would call the same are compared with `equalsIgnoringCase` before they are written (org and group names). Never hand user text to Prisma's `mode: "insensitive"`, `contains` or `startsWith` directly: it becomes a `LIKE` pattern, unescaped. `src/lib/prisma/textFilters.ts` has the escaping filters and the reasons.
+- **Strings have no length limit** unless the column says `@db.VarChar(n)`. A limit that matters has to be checked in the API.
+- **Text cannot hold a NUL character**; a write containing one fails.
+- **`Recipes.recipe` is `json`, not `jsonb`**: the document is stored as written, so key order survives and the text can be compared (`recipe::text`). Nothing filters on its contents.
+- **Rows have no order without `orderBy`**, and a row moves when it is updated. A list that is shown, cut or indexed as fetched needs an `orderBy` that cannot tie (add `id`).
+- **An error inside an interactive transaction ends it**: every later statement in it fails, so do not catch a failed write inside `$transaction(async tx => …)` and carry on.
+- `createMany` and long `in` lists are split into several statements by Prisma; a nested `createMany` is not, and fails past some tens of thousands of rows.
+
 ## Changing the schema
 - Every schema change is a real, timestamped migration: `yarn prisma migrate dev --name <slug>`.
-- Never edit `prisma/migrations/0_init/migration.sql`. It is the baseline that existing databases have recorded as applied.
+- Never edit `prisma/migrations/0_init_postgres/migration.sql`. It is the baseline: the whole schema as of the move to PostgreSQL, which every database has recorded as applied.
 - `yarn prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script` shows drift without applying anything.
 - Each checkout has its own generated client. After pulling schema changes (or in a fresh worktree) run `yarn install` and `yarn prisma generate`; a stale client shows up as `Cannot read properties of undefined` on a model that was just added, or as type errors in `yarn lint`.
 - A fresh development database: `yarn prisma migrate deploy`, then `yarn prisma db seed` if you want data.
+- A database whose tables exist but that has no migration history (created with `db push`, or filled by a copy) is marked as baselined once with `yarn prisma migrate resolve --applied 0_init_postgres`; after that `migrate deploy` applies only what is newer. Check first that it matches: the `migrate diff` above must print an empty migration.
 - Agents do not run destructive Prisma commands (`--force-reset`, `migrate reset`) against any database; Prisma refuses them without explicit consent anyway. Ask the developer.
 
 ## Deploying schema changes
@@ -20,14 +35,15 @@ Naming rules for models and fields are in [domain-model.md](domain-model.md#nami
 - A data series fills one slot; unique keys cover the same column only, the rest is enforced in code (`src/lib/seriesInvariants.ts`).
 - XOR parents (an attachment's action / goal / version) are enforced in the API.
 - Config-like value lists that may change without a migration are plain strings validated in code (`LikeAspect`), not database enums.
-- `GeoAreas.name` is indexed, not unique, because of the collation.
+- `GeoAreas.name` is indexed, not unique; areas are looked up by code.
 - Connection pool settings are read from the `DATABASE_URL` query string; see [`caching.md`](../../caching.md#database-pool).
 - Fetch `DateRecords` with an explicit `orderBy`; row order is not guaranteed.
 
 ## Bulk writes
 For imports, backfills and repairs of stored data:
 - Write a script that does the planning with app code and can **emit SQL**: client-generated UUIDs, one transaction, idempotent where possible. Review the SQL, back up, then apply it. Examples: `scripts/prisma/backfill-action-origins.ts --sql`, `scripts/prisma/fill-national-historical.ts --sql`.
-- Why SQL rather than the Prisma client over a slow link: interactive transactions through the MariaDB driver adapter were seen to leak statements outside the transaction under latency, with rows committing despite a rollback. A single SQL transaction has no such failure mode.
+- Why SQL rather than the Prisma client over a slow link: one reviewed file in one transaction either applies or does not, and can be read before it is run. A long interactive transaction through the client holds a pooled connection and has a time limit.
+- Build the literals with `scripts/lib/sqlLiterals.ts` (`sqlString`, `sqlNumber`, `sqlDate`, `SQL_UTC_NOW`) and quote every identifier (`"Actions"`, `"order"`). A backslash is an ordinary character in a PostgreSQL string, so escaping written for another database stores doubled backslashes without any error.
 - Keep planning pure and unit-testable (`scripts/lib/`), separate from the script that talks to a database.
 - Scripts default to a dry run or a report. A script that rewrites data requires an explicit flag, and the percent re-evaluation script additionally requires an environment variable confirming a backup (`scripts/maintenance/reevaluate-percent-series.ts`).
 - Give scripts an explicit `.catch` that exits non-zero. Do not rely on unhandled rejections to fail the run.

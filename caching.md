@@ -244,22 +244,23 @@ Deliberately uncached and fine: `getOrgManagement` (manager page, must be fresh,
 4. Revalidate after the write commits, inside the success path.
 
 ## Database pool
-`src/lib/prisma/mariadb-adapter.ts` reads pool settings from the `DATABASE_URL` query string (Prisma's parameter names, so the Prisma CLI accepts the same URL) and passes them to the mariadb driver. Absent params keep the driver defaults, i.e. the previous behaviour.
+`src/lib/prisma/postgres-adapter.ts` reads pool settings from the `DATABASE_URL` query string (Prisma's parameter names, so the Prisma CLI accepts the same URL) and passes them to the node-postgres pool.
 
-| Param | Driver option | Default when absent |
+| Param | Pool option | Default when absent |
 | --- | --- | --- |
-| `connection_limit` | `connectionLimit` | 10 |
-| `pool_timeout` (s) | `acquireTimeout` | 10 s |
-| `connect_timeout` (s) | `connectTimeout` | 1 s (never above `acquireTimeout`) |
+| `connection_limit` | `max` | 10 |
+| `pool_timeout` (s) | `connectionTimeoutMillis` | 10 s |
+| `connect_timeout` (s) | none: read by the Prisma CLI only | |
+| `schema` | the adapter's `schema` | `public` |
 
-The mariadb pool is **fixed-size**: `minimumIdle` defaults to `connectionLimit`, so it opens `connection_limit` connections and keeps them all open (the 30 min `idleTimeout` only reaps connections above `minimumIdle`). Idle connections on the server are therefore expected and equal to `connection_limit` per pool. Size it, don't leave it implicit.
+The pool is **elastic**: it opens connections on demand, up to `connection_limit`, and closes those idle for five minutes. The number of connections on the server therefore follows the load, from zero to `connection_limit` per pool. node-postgres has a single timeout for getting a connection, whether that means waiting for a free one or opening a new one, so `pool_timeout` covers both.
 
 | Environment | Recommended | Why |
 | --- | --- | --- |
-| dev (`yarn dev`, local MariaDB) | none (10 / 10 s) | One pool, kept across HMR via `globalThis`. |
-| docker test stack (`compose.testing.yaml`, parallel e2e workers: 80% of cores on CI) | `?connection_limit=10&pool_timeout=20` | Parallel workers burst; a longer wait beats spurious acquire timeouts that read as test flakes. |
+| dev (`yarn dev`, local PostgreSQL) | none (10 / 10 s) | One pool, kept across HMR via `globalThis`. |
+| docker test stack (`compose.testing.yaml`, parallel e2e workers: 80% of cores on CI) | `?connection_limit=10&pool_timeout=20` | Parallel workers burst; a longer wait beats spurious timeouts that read as test flakes. |
 | staging | `?connection_limit=5&pool_timeout=10` | Low traffic, shares a box. |
-| prod (one app container next to MariaDB) | `?connection_limit=5&pool_timeout=10&connect_timeout=5` | A render is ~23 short queries; 5 is plenty for current traffic and halves the idle footprint. The tunnel incident saw ~20 idle pooled connections with the default 10/10 s, consistent with two pools of 10 (which processes held them was not determined); explicit small pools keep that bounded. |
-| tooling over an SSH tunnel (Prisma Studio, scripts) | `?connection_limit=2&connect_timeout=5` | Few connections through the tunnel; 1 s connect is too tight over SSH. |
+| prod (one app container, external database) | `?connection_limit=5&pool_timeout=10` | A cold render is a few dozen short queries; 5 is plenty for current traffic and keeps the number of server connections bounded. |
+| tooling over an SSH tunnel (Prisma Studio, scripts) | `?connection_limit=2&pool_timeout=15` | Few connections through the tunnel; opening one over SSH is slow. |
 
 `pool_timeout` is how long a query waits for a free connection before failing; keep it well under the 60 s cache-fill stall seen in prod so a starved pool fails fast instead of wedging cache fills.

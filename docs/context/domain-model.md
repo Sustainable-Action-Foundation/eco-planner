@@ -10,7 +10,7 @@ The schema is the reference: [`prisma/schema.prisma`](../../prisma/schema.prisma
 - **Effect** (`Effects`): the link between one action and one goal, with its own data series. It has no id of its own and no view page.
 - **Data series and recipes**: see [data-series-and-recipes.md](data-series-and-recipes.md).
 - **Orgs, groups, memberships, access controls**: see [access-control.md](access-control.md).
-- **Geo areas** (`GeoAreas`): a static lookup keyed by SCB region code (`00` nation, 2-digit counties, 4-digit municipalities). Roadmaps and orgs point at one through `geo_area_code`. `name` is not unique on purpose: the database collation treats å and a as equal, so "Habo" and "Håbo" would collide.
+- **Geo areas** (`GeoAreas`): a static lookup keyed by SCB region code (`00` nation, 2-digit counties, 4-digit municipalities). Roadmaps and orgs point at one through `geo_area_code`. `name` is indexed but not unique; look areas up by code.
 
 ## Naming in the schema
 - No `@map` / `@@map`. Models are plural PascalCase and equal the table names; fields are snake_case and appear that way in the generated client.
