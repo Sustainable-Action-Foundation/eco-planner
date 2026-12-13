@@ -33,6 +33,8 @@ Run it from a machine that reaches both databases (through tunnels if need be), 
    - A CHANGE copies but behaves differently afterwards. Read the list. The one that users can notice: goals whose indicator or unit is stored in several spellings ("CO2" and "co2", "m2" and "m²") counted as the same under MariaDB and no longer do for the parent/child goal lookup. Decide whether to unify the spellings before or after.
 5. **Rehearse** against a restored dump, on a database server that is not production: `copy`, then `verify`, then start the release against the copy and click through it. Note the time the copy takes (a database of some 300 000 rows copies and verifies in about ten seconds).
 6. **The release.** The PostgreSQL release is merged and built but not yet deployed to production. Know the image tag of the release that runs now (`sha-<commit>`): it is the rollback.
+7. **Planned bulk writes.** From this release on the plan scripts (`copy-national-to-area.ts`, `sum-goals.ts`, `import-workshop-actions.ts`, `plan-workshop-originals.ts`, see [schema-and-migrations.md](schema-and-migrations.md#bulk-writes)) write PostgreSQL only, and read a goal export in PostgreSQL's format. A plan meant for the MariaDB database is generated from a checkout of the release that runs now and applied before the window; anything else waits until after it.
+   - The undo file of a plan that was applied under MariaDB is MariaDB SQL and does not run on PostgreSQL. It cannot be generated anew either where the plan made goal copies (their ids are random). If such an undo may still be wanted, run it before the window or keep the file to rewrite by hand: the ids in it stay valid, the copy keeps every id.
 
 ## The window
 Each step is a gate: do not go on when it fails.
