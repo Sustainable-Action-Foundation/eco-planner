@@ -41,6 +41,14 @@ export function sameIgnoringCase(column: string, text: string): string {
   return `lower(${column}) = lower(${sqlString(text)})`;
 }
 
+/**
+ * `column NOT IN (ids)`. With no ids that is every row, where `NOT IN (NULL)` is true for
+ * none: a guard built on it would never raise.
+ */
+export function notIn(column: string, ids: string[]): string {
+  return ids.length > 0 ? `${column} NOT IN (${ids.map(sqlString).join(", ")})` : "TRUE";
+}
+
 /** A series to store, with the recipe that produces it and the series that recipe reads. */
 export type SeriesRow = {
   id: string;

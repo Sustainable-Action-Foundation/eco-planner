@@ -12,7 +12,7 @@
  * - an action hangs on a goal through an Effect, which may lack a data series
  */
 import { createHash } from "node:crypto";
-import { raiseIf, sameIgnoringCase, storedChecks } from "./planSql";
+import { notIn, raiseIf, sameIgnoringCase, storedChecks } from "./planSql";
 import type { PlanSql, StoredCount } from "./planSql";
 import { SQL_UTC_NOW, sqlBoolean, sqlNumber, sqlString } from "./sqlLiterals";
 
@@ -493,11 +493,13 @@ export function planToUndoSql(plan: WorkshopPlan, copies: GoalCopies = new Map()
   const guards: string[] = [];
   const statements: string[] = [];
   for (const orgPlan of plan.orgs) {
-    const actionIds = list(orgPlan.actions.map(action => action.id));
+    const actions = orgPlan.actions.map(action => action.id);
+    const actionIds = list(actions);
     const iteration = sqlString(orgPlan.iterationId);
-    const copiedGoals = list(copies.get(orgPlan.org.key)?.goalIds ?? []);
+    // An import without goal copies has none to except: every goal in the version is then someone else's
+    const copied = copies.get(orgPlan.org.key)?.goalIds ?? [];
     guards.push(raiseIf(
-      `EXISTS (SELECT 1 FROM "Goals" WHERE "roadmap_iteration_id" = ${iteration} AND "id" NOT IN (${copiedGoals})) OR EXISTS (SELECT 1 FROM "Effects" WHERE "goal_id" IN (${copiedGoals}) AND "action_id" NOT IN (${actionIds})) OR EXISTS (SELECT 1 FROM "Actions" WHERE "roadmap_iteration_id" = ${iteration} AND "id" NOT IN (${actionIds})) OR EXISTS (SELECT 1 FROM "RoadmapIterations" WHERE "roadmap_id" = ${sqlString(orgPlan.roadmapId)} AND "id" <> ${iteration}) OR EXISTS (SELECT 1 FROM "Effects" WHERE "action_id" IN (${actionIds}) AND "data_series_id" IS NOT NULL)`,
+      `EXISTS (SELECT 1 FROM "Goals" WHERE "roadmap_iteration_id" = ${iteration} AND ${notIn('"id"', copied)}) OR EXISTS (SELECT 1 FROM "Effects" WHERE "goal_id" IN (${list(copied)}) AND ${notIn('"action_id"', actions)}) OR EXISTS (SELECT 1 FROM "Actions" WHERE "roadmap_iteration_id" = ${iteration} AND ${notIn('"id"', actions)}) OR EXISTS (SELECT 1 FROM "RoadmapIterations" WHERE "roadmap_id" = ${sqlString(orgPlan.roadmapId)} AND "id" <> ${iteration}) OR EXISTS (SELECT 1 FROM "Effects" WHERE "action_id" IN (${actionIds}) AND "data_series_id" IS NOT NULL)`,
       `${orgPlan.roadmapName} holds content the import did not create; remove it by hand`,
     ));
   }

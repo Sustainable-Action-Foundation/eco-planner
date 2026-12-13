@@ -184,7 +184,11 @@ test("goal copies are stored between the version and the effects, and undone wit
   expect(undoAt("DELETE FROM \"Effects\"")).toBeLessThan(undoAt("DELETE GOAL COPY"));
   expect(undoAt("DELETE GOAL COPY")).toBeLessThan(undoAt("DELETE FROM \"RoadmapIterations\""));
   // The copies are the import's own; any other goal in the version stops the undo
-  expect(undo.guards[0]).toContain("NOT IN ('copy-sol')");
+  expect(undo.guards[0]).toContain(`"id" NOT IN ('copy-sol')`);
+  // Without copies every goal in the version stops it: NOT IN over an empty list must not become "no goal at all"
+  const plain = planToUndoSql(planned).guards[0];
+  expect(plain).toContain(`EXISTS (SELECT 1 FROM "Goals" WHERE "roadmap_iteration_id" = '${planned.orgs[0].iterationId}' AND TRUE)`);
+  expect(plain).not.toContain("NOT IN (NULL)");
   expect(undo.verify).toContain("b_goals");
 });
 

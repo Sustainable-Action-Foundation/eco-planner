@@ -2,7 +2,7 @@ import { expect, test } from "playwright/test";
 
 import { originPlanToSql } from "../../scripts/lib/actionOrigins";
 import type { OriginPlan } from "../../scripts/lib/actionOrigins";
-import { raiseIf, sameIgnoringCase, sqlFile, storedChecks } from "../../scripts/lib/planSql";
+import { notIn, raiseIf, sameIgnoringCase, sqlFile, storedChecks } from "../../scripts/lib/planSql";
 import { sqlBoolean, sqlDate, sqlIdentifier, sqlNumber, sqlString } from "../../scripts/lib/sqlLiterals";
 import { readPostgresLiteral } from "../lib/sql";
 
@@ -63,6 +63,9 @@ test.describe("sql literals", () => {
     expect(awkward.endsWith("\n$guard2$;")).toBe(true);
     expect(awkward.match(/\$guard2\$/g)).toHaveLength(2);
     expect(sameIgnoringCase('"name"', "Viable Cities")).toBe(`lower("name") = lower('Viable Cities')`);
+    expect(notIn('"id"', ["a", "b'c"])).toBe(`"id" NOT IN ('a', 'b''c')`);
+    // NOT IN (NULL) is true for no row, which would make a guard built on it never raise
+    expect(notIn('"id"', [])).toBe("TRUE");
   });
 
   test("the stored counts are checked inside the transaction and shown as rows after it", () => {
