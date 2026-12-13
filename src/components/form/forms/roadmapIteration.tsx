@@ -69,11 +69,18 @@ export default function RoadmapIterationForm({
           .then((buffer) => parseGoalCsv(buffer))
           .then((csv) => {
             checkForBadDecoding(csv, t, addToast);
-            return csvToGoalList(csv, () => addToast(t("forms:roadmap_iteration.scale_deprecated_extended"), "warning"));
+            return csvToGoalList(
+              csv,
+              () => addToast(t("forms:roadmap_iteration.scale_deprecated_extended"), "warning"),
+              () => addToast(t("forms:roadmap_iteration.all_goals_hidden"), "warning"),
+            );
           })
           .then(() => setIsLoading(false))
           .catch((err: unknown) => {
-            throw new Error(t("forms:roadmap_iteration.file_read_error", { error: err instanceof Error ? err.message || t("forms:roadmap_iteration.unknown_error") : t("forms:roadmap_iteration.unknown_error") }));
+            // Shown here rather than thrown: nothing catches a rejection of this chain, so a file the parser
+            // refuses would otherwise leave the form loading with no word on why
+            addToast(t("forms:roadmap_iteration.file_read_error", { error: err instanceof Error ? err.message || t("forms:roadmap_iteration.unknown_error") : t("forms:roadmap_iteration.unknown_error") }), "error");
+            setIsLoading(false);
           });
       }
       catch (err) {

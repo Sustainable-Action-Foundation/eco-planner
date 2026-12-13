@@ -159,6 +159,44 @@ test.describe("Origin", () => {
     await expect.poll(() => flightPayload(admin, `/action/${originId}`), { timeout: 60_000 }).not.toContain('"data-testid":"action-neighbours"');
   });
 
+  test("the action list counts only the copies the viewer may see and names only an original they may see", async ({ admin, anita, anon, sandbox }) => {
+    /** The action as `/actions` delivers it to the list (null when the viewer's list lacks it) */
+    const listed = (request: APIRequestContext, id: string) => pageEntity(request, "/actions", id);
+    // Only the org's managers (and the super admin) see this one
+    const hiddenRoadmapId = await createRoadmap(admin, sandbox.orgId, { name: `Hidden ${sandbox.label}`, access: { sharing: "GROUPS", grants: [] } });
+    // In the shared action database: anyone sees it
+    const originId = await createAction(admin, undefined, { orgId: sandbox.orgId, name: `Shared origin ${sandbox.label}` });
+    try {
+      const hiddenIterationId = await createIteration(admin, hiddenRoadmapId);
+
+      // A copy only the managers see counts for them and for nobody else, and is not in the others' lists
+      const hiddenCopyId = await createAction(admin, hiddenIterationId, { name: `Hidden copy ${sandbox.label}`, originActionId: originId });
+      await expect.poll(async () => (await listed(admin, originId))?.implementations, { timeout: 60_000 }).toBe(1);
+      await expect.poll(async () => (await listed(anita, originId))?.implementations, { timeout: 60_000 }).toBe(0);
+      expect((await listed(anon, originId))?.implementations).toBe(0);
+      for (const outsider of [anita, anon]) {
+        expect(await flightPayload(outsider, "/actions"), "a hidden copy is not delivered").not.toContain(hiddenCopyId);
+      }
+
+      // A copy under the org-shared sandbox counts for the org's members, still not for visitors
+      await createAction(admin, sandbox.iterationId, { name: `Member copy ${sandbox.label}`, originActionId: originId });
+      await expect.poll(async () => (await listed(anita, originId))?.implementations, { timeout: 60_000 }).toBe(1);
+      expect((await listed(anon, originId))?.implementations).toBe(0);
+      // Both copies are the same org's: one implementation, however many copies it holds
+      expect((await listed(admin, originId))?.implementations).toBe(1);
+
+      // A copy of an original the viewer may not see says nothing about that original
+      const hiddenOriginId = await createAction(admin, hiddenIterationId, { name: `Hidden origin ${sandbox.label}` });
+      const orphanedCopyId = await createAction(admin, sandbox.iterationId, { name: `Copy of hidden ${sandbox.label}`, originActionId: hiddenOriginId });
+      await expect.poll(async () => (await listed(admin, orphanedCopyId))?.origin_action, { timeout: 60_000 }).toMatchObject({ id: hiddenOriginId, org: { name: Seed.orgName } });
+      await expect.poll(async () => await listed(anita, orphanedCopyId), { timeout: 60_000 }).toMatchObject({ origin_action: null });
+    }
+    finally {
+      await deleteAction(admin, originId);
+      await deleteRoadmap(admin, hiddenRoadmapId);
+    }
+  });
+
   test("links stay one level deep and never point at oneself", async ({ admin, sandbox }) => {
     const originId = await createAction(admin, sandbox.iterationId, { name: `Root ${sandbox.label}` });
     const copyId = await createAction(admin, sandbox.iterationId, { name: `Copy ${sandbox.label}`, originActionId: originId });

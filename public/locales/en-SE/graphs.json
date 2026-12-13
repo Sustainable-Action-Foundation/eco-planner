@@ -25,7 +25,7 @@
     "historical_footnote": "1. {{label}}. Fetched from <a>{{source}}</a>",
     "historical_footnote_no_source": "1. {{label}}",
     "use_goal": "Use",
-    "use_goal_title": "Use in a roadmap"
+    "use_goal_title": "Use in a roadmap: start a new goal from this one in a roadmap you can edit"
   },
   "graph_selector": {
     "goal": "$t(common:goal_one, titleCase)",

@@ -153,6 +153,20 @@ test.describe("LEAP suggested methods", () => {
     expect(zero.value).toBe(0);
   });
 
+  test("a working-machine sector's fuel shares are copied, only its energy need follows the sector's energy use", () => {
+    // Scaled by the sector's local energy use, a 69 % electric share came out near 1 % in a small municipality
+    for (const sector of ["Service", "Jordbruk", "Skogsbruk", "Hushåll", "Bygg"]) {
+      for (const leaf of ["Elandel", "Dieselandel", "HVOandel", "Biobensinandel"]) {
+        expect(getLeapScalingRule(`${K}Service\\Arbetsmaskiner\\${sector}\\${leaf}`)?.kind, `${sector} ${leaf}`).toBe(LeapScalingKind.Copy);
+      }
+    }
+    expect(national(`${K}Service\\Arbetsmaskiner\\Service\\Elandel`).map(recipe => recipe.id)).toEqual([LeapSuggestedRecipeId.Copy]);
+    expect(getLeapScalingRule(`${K}Service\\Arbetsmaskiner\\Service\\Energibehov`)?.kind).toBe(LeapScalingKind.Ratio);
+    expect(getLeapScalingRule(`${K}Service\\Arbetsmaskiner\\Hushåll\\Energibehov`)?.kind).toBe(LeapScalingKind.Population);
+    // No fishing fleet to scale by: the whole sector stays a point source
+    expect(getLeapScalingRule(`${K}Service\\Arbetsmaskiner\\Fiske\\Elandel`)?.kind).toBe(LeapScalingKind.Point);
+  });
+
   test("area-based rules give nothing without a target area", () => {
     expect(national(row(LeapScalingKind.Ratio), null)).toEqual([]);
     expect(national(row(LeapScalingKind.Share), null)).toEqual([]);

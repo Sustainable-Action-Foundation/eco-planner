@@ -8,6 +8,7 @@ import type { Goal } from "@/types";
 import type { AccessLevel } from "@/types/enums";
 import { IconArrowNarrowRight } from "@tabler/icons-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 type GoalEffect = Goal["effects"][number];
@@ -20,12 +21,16 @@ type GoalEffect = Goal["effects"][number];
  *
  * Renders purely from the effects already included in the goal fetch; expanding
  * a row fetches nothing.
+ *
+ * `addRow` is the list's way to grow (an `AddRowLink`, given to editors only):
+ * it is the row after the last action, or follows the empty message.
  */
 export default function GoalActionEffectList({
   effects,
   accessLevel,
   emptyMessage,
   testId,
+  addRow,
 }: {
   effects: GoalEffect[],
   accessLevel?: AccessLevel,
@@ -33,11 +38,16 @@ export default function GoalActionEffectList({
   emptyMessage: string,
   /** Testid for the row <details> elements, so specs can tell the own and foreign lists apart */
   testId: string,
+  /** Rendered as the last row of the list, after the empty message when there are no effects */
+  addRow?: ReactNode,
 }) {
   const { t } = useTranslation(["components", "forms"]);
 
   if (!effects.length) {
-    return <p>{emptyMessage}</p>;
+    return <>
+      <p>{emptyMessage}</p>
+      {addRow}
+    </>;
   }
 
   // Inline enum record so every key stays literal for the locale scanner
@@ -126,6 +136,7 @@ export default function GoalActionEffectList({
           </li>
         );
       })}
+      {addRow ? <li className="margin-block-75">{addRow}</li> : null}
     </ul>
   );
 }

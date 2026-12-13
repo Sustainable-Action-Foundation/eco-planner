@@ -20,7 +20,8 @@
     "comment_count_zero": "Inga kommentarer",
     "relative_time": "{{date, timeAgo}}",
     "send": "Skicka",
-    "deleted_user": "Raderad användare"
+    "deleted_user": "Raderad användare",
+    "login_to_comment": "Logga in för att kommentera."
   },
   "attachments": {
     "count": "{{count}} dokument",

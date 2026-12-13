@@ -105,7 +105,7 @@ const placeholderParent: PrefilledSeries = {
  * series that give a goal a local anchor, and the national statistics that fill
  * the national goals' history. Deduplicated by key.
  */
-export function requiredStatistics(t: TFunction, indicatorParameters: string[], areas: GeoAreaRef[]): SnapshotRequest[] {
+export function requiredStatistics(t: TFunction, indicatorParameters: string[], areas: GeoAreaRef[], options: { /** Leave out the national goals' own history */ copiesOnly?: boolean } = {}): SnapshotRequest[] {
   const requests = new Map<string, SnapshotRequest>();
   const addExternals = (variables: RecipeVariable[]) => {
     for (const variable of variables) {
@@ -138,7 +138,7 @@ export function requiredStatistics(t: TFunction, indicatorParameters: string[], 
     }
   }
 
-  for (const indicatorParameter of indicatorParameters) {
+  for (const indicatorParameter of options.copiesOnly ? [] : indicatorParameters) {
     const source = getLeapNationalSource(indicatorParameter);
     if (!source) continue;
     const key = externalSelectionKey(source.dataset, source.tableId, source.selection);

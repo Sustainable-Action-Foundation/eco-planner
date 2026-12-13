@@ -20,7 +20,8 @@
     "comment_count_zero": "No comments",
     "relative_time": "{{date, timeAgo}}",
     "send": "Submit",
-    "deleted_user": "Deleted user"
+    "deleted_user": "Deleted user",
+    "login_to_comment": "Log in to comment."
   },
   "attachments": {
     "count": "{{count}} document",

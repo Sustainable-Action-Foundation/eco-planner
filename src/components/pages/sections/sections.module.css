@@ -26,6 +26,12 @@
     text-overflow: ellipsis; 
 } 
 
+/* The family line of a card, under its text */
+.action-family {
+    align-self: flex-start;
+    margin: 0 .5rem .5rem;
+}
+
 /* Grid */ 
 .actions-grid {
     column-gap: .5rem;
@@ -94,4 +100,10 @@
 
 .actions-list .action-link {
     display: none;
+}
+
+.actions-list .action-family {
+    align-self: center;
+    margin: 0;
+    flex-shrink: 0;
 }

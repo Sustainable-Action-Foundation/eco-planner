@@ -45,6 +45,7 @@
 `yarn prisma db seed` runs `scripts/prisma/seed.ts`.
 - Orgs are real, geo-tagged places (`scripts/prisma/seed/places.ts`), so the area-aware flows have something to run on. The e2e suite reads the same roster.
 - The national scenario is seeded from a committed CSV in the layout the goal CSV import parses (`scripts/prisma/seed/data/`). Places flagged for it get every goal as a scaled copy, built with the same suggestion builders the goal form uses (`scripts/lib/leapCopyPlan.ts`).
+- That CSV is a trimmed LEAP export: `Hide:` in its first row must sit straight above the hide column (the column with an empty header), as in the export itself. The import refuses a label above a named column, and the seed refuses a file that hides every row; a unit test in `tests/unit/parse-goal-csv.test.ts` pins the listed/hidden split.
 - The seed must work offline and deterministically (the staging seed container has no internet). Every external series it needs is frozen in `scripts/prisma/seed/data/statistics-snapshot.json`, keyed like the app keys selections.
 - After adding a LEAP rule, a curated mapping or a place, refresh the snapshot and commit it: `yarn tsx --conditions=react-server scripts/prisma/refresh-seed-statistics.ts --missing` (incremental; the full refresh is slow because it is sequential by design).
 - The seed uses a Swedish i18next instance (`scripts/prisma/seed/i18n.ts`) so recipe and variable names match what the app would write.

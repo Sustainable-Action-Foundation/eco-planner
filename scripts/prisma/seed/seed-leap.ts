@@ -147,7 +147,10 @@ export async function seedLeap(users: SeededUsers, t: TFunction): Promise<Seeded
 async function seedNationalScenario(users: SeededUsers, snapshot: StatisticsSnapshot): Promise<SeededLeap["national"]> {
   const { admin, org } = users;
   const csv = fs.readFileSync(path.join(process.cwd(), LEAP_CSV_PATH));
-  const rows = csvToGoalList(parseGoalCsv(csv.buffer.slice(csv.byteOffset, csv.byteOffset + csv.byteLength)));
+  // The scenario hides a handful of helper rows. All of them hidden is a misread export, and would leave every place without listed goals
+  const rows = csvToGoalList(parseGoalCsv(csv.buffer.slice(csv.byteOffset, csv.byteOffset + csv.byteLength)), undefined, () => {
+    throw new Error(`Every row of ${LEAP_CSV_PATH} is flagged as hidden; check its hide column`);
+  });
 
   const roadmap = await prisma.roadmaps.create({
     data: {

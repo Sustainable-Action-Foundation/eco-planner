@@ -10,6 +10,7 @@ import { ControlsMenu } from '../elements/controls/controls';
 import { useTranslation } from "react-i18next";
 import { IconLink } from '@tabler/icons-react';
 import { hasEditAccess } from '@/lib/accessChecker';
+import ActionFamilyLine from '@/components/actions/actionFamilyLine';
 
 /**
  * Displays a table of actions. Requires either a goal XOR a list of actions.
@@ -59,6 +60,8 @@ export default function ActionTable({
               : '\u00A0'}
           </p>
         </Link>
+        {/* A roadmap's actions are its org's own, so copies are rows here; each says what it is a copy of */}
+        {"implementations" in action ? <ActionFamilyLine action={action} className="flex-shrink-0" /> : null}
         <ControlsMenu
           accessLevel={accessLevel}
           object={action}

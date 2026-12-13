@@ -193,10 +193,14 @@ test.describe("Copying a goal into a roadmap", () => {
     const context = await loginContext(browser, Seed.anita.username);
     try {
       const page = await context.newPage();
+      // The preview streams in, and `goto` returns at the load event, which is after the stream has ended
       await page.goto(`/goal/${goalId}`);
-      // The preview's section streams in next to the use-in-roadmap panel
-      await expect(visible(page, "h2").filter({ hasText: /goal\.use_(in_roadmap|locally)\.heading/ })).toBeVisible({ timeout: 30_000 });
+      // She has a roadmap to copy into, so the graph toolbar offers the copy
+      await expect(visible(page, `a[href="/goal/create?from=${goalId}"]`)).toBeVisible({ timeout: 30_000 });
       await expect(page.getByTestId("scaled-preview-toggle")).toHaveCount(0);
+      // Nothing more to tell her under the graph: no local statistics without an area, and no roadmap is missing
+      await expect(page.getByTestId("goal-use-locally")).toHaveCount(0);
+      await expect(page.getByTestId("goal-use-no-roadmap")).toHaveCount(0);
     }
     finally {
       await context.close();

@@ -6,6 +6,7 @@ import { boundedFill, uncachedFallback } from "@/fetchers/cacheFallback";
 import { visibleRoadmapIterationsWHERE } from "@/lib/accessFilters";
 import { goalSorter } from "@/lib/sorters";
 import { prisma } from "@/lib/prisma";
+import { withImplementations } from "@/functions/actionFamilies";
 import type { RoadmapIteration, UserAccessContext } from "@/types";
 import { cacheTag } from "next/cache";
 
@@ -32,17 +33,18 @@ async function getCachedRoadmapIteration(id: string, accessContext: UserAccessCo
   cacheTag('database', 'roadmap', 'roadmapIteration', 'goal', 'action', 'dataSeries', 'org');
 
   return boundedFill("getCachedRoadmapIteration", async () => {
-    const iteration: RoadmapIteration | null = await prisma.roadmapIterations.findUnique({
+    const iteration = await prisma.roadmapIterations.findUnique({
       where: {
         // Spread first: the filter type has an optional `id` that would otherwise widen the unique key
         ...visibleRoadmapIterationsWHERE(accessContext),
         id,
       },
       include: roadmapIterationInclusionSelection(accessContext),
-    }) satisfies RoadmapIteration | null;
+    });
 
     iteration?.goals.sort(goalSorter);
 
-    return withoutHiddenSources(iteration);
+    // Only the number of implementations leaves the reader, not the copies it was counted from
+    return withoutHiddenSources(iteration && { ...iteration, actions: iteration.actions.map(withImplementations) });
   });
 };

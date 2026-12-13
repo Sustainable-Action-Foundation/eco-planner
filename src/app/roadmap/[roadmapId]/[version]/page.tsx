@@ -251,7 +251,7 @@ export default async function Page(props: {
     </section>
 
     <section className="margin-block-500">
-      <Comments comments={iteration.comments} objectId={iteration.id} />
+      <Comments comments={iteration.comments} objectId={iteration.id} signedIn={!!accessContext} />
     </section>
   </>;
 }

@@ -268,6 +268,7 @@
     "hidden_description": "Hidden roadmaps don't show up in lists, searches or pickers but can be reached by link. Permissions are unchanged."
   },
   "roadmap_iteration": {
+    "all_goals_hidden": "Every row in the file is flagged as hidden, so all $t(common:goal_other) will be imported as hidden. Check the hide column if that is not intended.",
     "bad_decoding": "The file seems to use an unknown encoding as the interpreted text contains the character '�' which indicates that a character could not be interpreted correctly (probably Å, Ä or Ö).\nYou can still use this file, but if you are not completely sure that it *should* contain the character '�' it is recommended that you convert the file to UTF-8 encoding and try again.",
     "change_edit_access": "Adjust editing access",
     "change_read_access": "Adjust read access",

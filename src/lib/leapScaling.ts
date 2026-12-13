@@ -349,8 +349,10 @@ export function getLeapScalingRule(indicatorParameter: string): LeapScalingRule 
   if (branch === "Service") {
     const [group, sector] = rest;
     if (group === "Arbetsmaskiner") {
-      if (sector === "Hushåll") return byPopulation;
       if (sector === "Fiske") return point;
+      // Rule 1 before the sector's scaler: a sector's fuel mix ("Elandel", "Dieselandel") is a share, only "Energibehov" is an amount
+      if (INTENSITY_OR_SHARE.test(leaf)) return copy;
+      if (sector === "Hushåll") return byPopulation;
       const categories = sectorCategories[sector ?? ""];
       if (!categories) return null;
       return ratio(...categories.map(category => energyUse(sectorLabels[sector ?? ""], category)));

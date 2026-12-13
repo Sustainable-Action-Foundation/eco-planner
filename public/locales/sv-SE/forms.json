@@ -268,6 +268,7 @@
     "hidden_description": "Dolda färdplaner syns inte i listor, sökningar eller väljare men går att nå via länk. Behörigheterna ändras inte."
   },
   "roadmap_iteration": {
+    "all_goals_hidden": "Alla rader i filen är markerade som dolda, så alla $t(common:goal_other) importeras som dolda. Kontrollera kolumnen för dolda rader om det inte är meningen.",
     "bad_decoding": "Filen verkar använda en okänd kodning då den tolkade texten innehåller tecknet '�' som indikerar att något tecken inte kunde tolkas korrekt (antagligen Å, Ä eller Ö).\nDu kan fortfarande använda den här filen, men om du inte är helt säker på att den *ska* innehålla tecknet '�' så rekommenderas att du konverterar filen till UTF-8-kodning och försöker igen.",
     "change_edit_access": "Justera redigeringsåtkomst",
     "change_read_access": "Justera läsbehörighet",

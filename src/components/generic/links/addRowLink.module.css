@@ -1,0 +1,18 @@
+.link {
+  display: flex;
+  align-items: center;
+  /* With the 14px icon this puts the label where a <summary> row's text starts, after its disclosure marker */
+  gap: 3px;
+  width: 100%;
+  padding: .25rem;
+  border-radius: .25rem;
+  color: var(--gray-40);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.link:hover,
+.link:focus-visible {
+  background-color: var(--gray-90);
+  color: black;
+}

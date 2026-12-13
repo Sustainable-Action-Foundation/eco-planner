@@ -28,7 +28,8 @@ export default async function Page() {
 
       <main>
         <h1 className="margin-block-300 padding-bottom-100" style={{ borderBottom: '1px solid var(--gray-80)' }}>{t('pages:actions.actions')}</h1>
-        <Actions actions={actions} />
+        {/* Every org's actions: one row per family */}
+        <Actions actions={actions} acrossOrgs={true} />
       </main>
     </>
   );
