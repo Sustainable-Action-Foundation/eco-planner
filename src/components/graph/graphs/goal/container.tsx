@@ -13,7 +13,7 @@ import { GraphType } from "@/types/enums";
 import styles from './goal.module.css';
 import GoalGraph from "./main";
 import HistoricalFootnote, { hasHistoricalFootnote, historicalSeriesName } from "@/components/graph/historicalFootnote";
-import TabListSimple from "@/components/generic/tablist/tabListSimple";
+import TabList from "@/components/generic/tablist/tabList";
 import findSiblings from "@/functions/findSiblings";
 import { goalTitleWithLevel } from "@/functions/goalName";
 import ChildGraphContainer from "./child/container";
@@ -368,34 +368,23 @@ export default function GoalGraphContainer({
   }
 
   return (
-    <section>
-      <TabListSimple
-        props={{
-          className: `padding-inline-25 padding-bottom-0 grid ${styles['tablist']}`,
-        }}
-      >
-        <TabListSimple.Tab
-          className={`font-size-14px padding-25 ${styles['tab']}`}
-          style={{ textTransform: 'capitalize' }}
-        >
+    <section className={styles['tabs']}>
+      <TabList compact={true} flush={true}>
+        <TabList.Tab style={{ textTransform: 'capitalize' }}>
           {t("common:goal_one")}
-        </TabListSimple.Tab>
+        </TabList.Tab>
         {childGoals.length > 0 ?
-          <TabListSimple.Tab
-            className={`font-size-14px padding-25 ${styles['tab']}`}
-          >
+          <TabList.Tab>
             {t("pages:goal.sub_goals")}
-          </TabListSimple.Tab>
+          </TabList.Tab>
           : null}
         {siblings.length > 1 ?
-          <TabListSimple.Tab
-            className={`font-size-14px padding-25 ${styles['tab']}`}
-          >
+          <TabList.Tab>
             {t("pages:goal.related_goals")}
-          </TabListSimple.Tab>
+          </TabList.Tab>
           : null}
 
-        <TabListSimple.TabPanel>
+        <TabList.TabPanel>
           <div className={`${styles['tab-panel']}`}>
             {/* TODO: Use role="toolbar" (or menubar) for this */}
             <header>
@@ -419,15 +408,15 @@ export default function GoalGraphContainer({
 
             {historicalFooter}
           </div>
-        </TabListSimple.TabPanel>
+        </TabList.TabPanel>
 
         {childGoals.length > 0 ?
-          <TabListSimple.TabPanel>
+          <TabList.TabPanel>
             <ChildGraphContainer goal={goal} childGoals={childGoals} />
-          </TabListSimple.TabPanel>
+          </TabList.TabPanel>
           : null}
-        {siblings.length > 0 ?
-          <TabListSimple.TabPanel>
+        {siblings.length > 1 ?
+          <TabList.TabPanel>
             <div className={`${styles['tab-panel']}`}>
 
               <header>
@@ -484,9 +473,9 @@ export default function GoalGraphContainer({
               </footer>
             </div>
             {/* <SiblingGraph siblingCandidates={siblingCandidates} goal={goal} />*/}
-          </TabListSimple.TabPanel>
+          </TabList.TabPanel>
           : null}
-      </TabListSimple>
+      </TabList>
     </section>
   );
 }

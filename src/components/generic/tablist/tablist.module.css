@@ -1,62 +1,186 @@
-.tablist [role="tab"] {
+/*
+  The app's tabs, drawn like the tabs of a browser: the selected tab is part of its panel
+  (same background, the panel's border runs around it), the others sit back in a row above it.
+  Used by TabList (tabList.tsx, switches panels on the client) and LinkTabs (linkTabs.tsx,
+  each tab is a link). The selected tab is `[aria-selected="true"]` or `[aria-current="page"]`.
+
+  A tab set can be recoloured from any ancestor:
+    --tab-surface  background of the panel and the selected tab (default white)
+    --tab-line     the border around the panel and the tabs
+    --tab-idle     background of the tabs that are not selected
+*/
+
+/* The row holding the tablist and, optionally, the tab set's other controls */
+.row {
+    display: flex;
+    align-items: flex-end;
+    min-width: 0;
+    /* Lies over the panel's top border, so the selected tab can interrupt it */
+    position: relative;
+    margin-bottom: -1px;
+}
+
+/* One line of tabs that scrolls sideways inside itself when it does not fit */
+.tablist {
+    display: flex;
+    align-items: flex-end;
+    gap: .25rem;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding: .25rem .5rem 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    /* A scrollbar would lie between the tabs and their panel; the cut-off tab shows there is more */
+    scrollbar-width: none;
+}
+
+.tablist::-webkit-scrollbar {
+    display: none;
+}
+
+/* Without a row around it (LinkTabs), the tablist itself lies over the panel's border */
+.tablist:not(.row > .tablist) {
+    position: relative;
+    margin-bottom: -1px;
+}
+
+.tab {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    /* Lower than the selected tab, which rises above its neighbours */
+    margin: .1875rem 0 0;
+    padding: .4375rem 1rem;
+    border: 1px solid var(--tab-line, var(--gray-80));
+    border-radius: .5rem .5rem 0 0;
+    background-color: var(--tab-idle, var(--gray-90));
+    box-shadow: none;
+    color: var(--gray-30);
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.25;
+    text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background-color .1s ease, border-color .1s ease, color .1s ease;
 }
 
-.tablist [role="tab"]:not(:first-child) {
-    margin-left: 1px;
+.tab:hover {
+    background-color: var(--gray-95);
+    border-color: var(--gray-50);
+    border-bottom-color: var(--tab-line, var(--gray-80));
+    box-shadow: none;
+    color: black;
 }
 
-.tablist [role="tab"]:active {
-    transform: unset;
+.tab:active {
+    transform: none;
 }
 
-.tablist.simple [role="tab"]:not(:first-child) {
-    margin-left: .5rem;
-}
-
-.tablist.simple [role="tab"] {
-    background-color: transparent;
-    padding: 0;
-    border-radius: 0;
-    color: #4f4f4f;
+.tab[aria-selected="true"],
+.tab[aria-current="page"] {
+    margin-top: 0;
+    padding-top: .5rem;
+    padding-bottom: .5625rem;
+    border-color: var(--tab-line, var(--gray-80));
+    border-top-color: var(--seagreen);
+    /* No line between the tab and its panel */
+    border-bottom-color: var(--tab-surface, white);
+    background-color: var(--tab-surface, white);
+    /* With the top border, a bar that marks the selected tab without relying on its colour alone */
+    box-shadow: inset 0 2px 0 var(--seagreen);
+    color: black;
     font-weight: 600;
 }
 
-.tablist.simple [role="tab"][aria-selected="true"] {
-    text-decoration: underline;
-    color: black;
-}
- 
-.tablist.simple [role="tab"]:focus-visible,
-.tablist.simple [role="tab"]:hover {
-    box-shadow: none;
-    color: black;
-    outline: 0;
-    text-decoration-thickness: 2px;
+/* Inside the tab, so the scrolling row cannot cut the ring off */
+.tab:focus-visible {
+    outline: 2px solid var(--blue-30);
+    outline-offset: -4px;
 }
 
-.tablist:not(.simple) [role="tab"] {
-    background-color: transparent;
-    padding: .5rem;
-    box-shadow: none;
-    color: #4f4f4f;
-    transform: translateY(1px);
-}
- 
-
-.tablist:not(.simple) [role="tab"][aria-selected="true"] {
-    border-radius: .25rem .25rem 0 0;
+/* A number after a tab's name */
+.count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.5rem;
+    padding: .0625rem .375rem;
+    border-radius: 9999px;
     background-color: white;
-    border: 1px solid var(--gray);
-    border-top: 3px solid var(--blue-40);
-    border-bottom-color: white;
-    padding-bottom: .5rem;
-    color: black;
+    color: var(--gray-20);
+    font-size: .8125rem;
+    font-weight: 600;
+    line-height: 1.25;
 }
 
-.tablist:not(.simple) [role="tab"]:focus-visible,
-.tablist:not(.simple) [role="tab"]:hover  {
-    text-decoration: underline;
-    color: black;
-    outline: 0;
+.tab[aria-selected="true"] .count,
+.tab[aria-current="page"] .count {
+    background-color: var(--seagreen-90);
+    color: var(--seagreen-10);
+}
+
+/* Controls next to the tabs (not tabs themselves), on the same line */
+.actions {
+    display: flex;
+    align-items: center;
+    align-self: center;
+    flex: 0 0 auto;
+    padding-left: .5rem;
+    border-left: 1px solid var(--tab-line, var(--gray-80));
+}
+
+.panel {
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid var(--tab-line, var(--gray-80));
+    border-radius: .5rem;
+    background-color: var(--tab-surface, white);
+}
+
+.panel[hidden] {
+    display: none;
+}
+
+.panel.compact {
+    padding: .5rem;
+}
+
+.panel.flush {
+    padding: 0;
+}
+
+/* Smaller tabs, for tab sets inside a form section or a card */
+.compact .tab {
+    padding: .25rem .75rem;
+    font-size: .875rem;
+}
+
+.compact .tab[aria-selected="true"],
+.compact .tab[aria-current="page"] {
+    padding-top: .3125rem;
+    padding-bottom: .375rem;
+}
+
+@media (width < 600px) {
+    .tablist {
+        padding-inline: .375rem;
+    }
+
+    .tab {
+        padding-inline: .75rem;
+    }
+
+    .panel {
+        padding: .75rem;
+    }
+
+    .panel.compact {
+        padding: .5rem;
+    }
+
+    .panel.flush {
+        padding: 0;
+    }
 }
