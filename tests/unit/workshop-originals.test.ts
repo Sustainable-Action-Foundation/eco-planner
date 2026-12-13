@@ -65,6 +65,16 @@ test("a copy that has drifted is marked, one without a number is left alone, and
   expect(drifted.originals[0].name).toBe("Ett");
   expect(drifted.originals[0].copies.map(member => member.differs)).toEqual([false, true]);
   expect(originalsToReport(drifted, [])).toContain("Luleå (skiljer sig)");
+  // The guard against edits since holds each copy to its own name as read: a copy that differs from its original is still unchanged
+  const unchanged = (plan: ReturnType<typeof planWorkshopOriginals>) => originalsToSql(plan).guards.find(guard => guard.includes("changed since this file was generated")) ?? "";
+  expect(unchanged(drifted)).toContain(`(c."id" = 'Luleå-A-01' AND c."name" = 'Ett, ändrad')`);
+  expect(unchanged(drifted)).toContain(`(c."id" = 'Boden-A-01' AND c."name" = 'Ett')`);
+  expect(unchanged(drifted)).toContain(") <> 4\n");
+  const otherField = copy("Luleå", "A-01", "Ett");
+  otherField.fields[1] = { ...otherField.fields[1], value: "En annan kommentar" };
+  const fieldDrift = planWorkshopOriginals({ ...input, copies: [...input.copies.slice(0, 2), otherField, input.copies[3]] });
+  expect(fieldDrift.originals[0].copies.map(member => member.differs)).toEqual([false, true]);
+  expect(unchanged(fieldDrift)).toContain(") <> 4\n");
 
   const numberless = copy("Boden", "A-03", "Utan nummer", { fields: [{ header: "TAG", value: "WS Test", type: "SHORT", order: 0 }] });
   const withNumberless = planWorkshopOriginals({ ...input, copies: [...input.copies, numberless] });

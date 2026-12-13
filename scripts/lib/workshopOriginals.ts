@@ -183,7 +183,7 @@ export function originalsToSql(plan: OriginalsPlan): PlanSql {
   const org = sqlString(plan.orgId);
   const { existing, candidates } = pairs(plan);
   const copyIds = list(existing.map(pair => pair.copy));
-  const copies = plan.originals.flatMap(original => original.copies.map(copy => ({ copy, original })));
+  const nameAsRead = new Map(input.copies.map(copy => [copy.id, copy.name]));
 
   const guards = [
     raiseIf(
@@ -199,9 +199,10 @@ export function originalsToSql(plan: OriginalsPlan): PlanSql {
       `(SELECT COUNT(*) FROM "Actions" c WHERE c."id" IN (${copyIds}) AND c."origin_action_id" IS NULL AND NOT EXISTS (SELECT 1 FROM "Actions" d WHERE d."origin_action_id" = c."id")) <> ${existing.length}`,
       "An action that should become a copy is gone, already has an origin, or has copies of its own; nothing written",
     ),
-    // The originals are written from what the plan read: a copy edited since would be marked as drifted from the start
+    // The originals are written from what the plan read: a copy edited since would be marked as drifted from the start.
+    // Each copy against its own name as read, not its original's: a copy may differ from its original and still be unchanged
     raiseIf(
-      `(SELECT COUNT(*) FROM "Actions" c WHERE ${copies.map(({ copy, original }) => `(c."id" = ${sqlString(copy.id)} AND c."name" = ${sqlString(original.name)})`).join(" OR ")}) <> ${copies.filter(({ copy }) => !copy.differs).length}
+      `(SELECT COUNT(*) FROM "Actions" c WHERE ${existing.map(pair => `(c."id" = ${sqlString(pair.copy)} AND c."name" = ${sqlString(nameAsRead.get(pair.copy) ?? null)})`).join(" OR ")}) <> ${existing.length}
      OR (SELECT COUNT(*) FROM "ActionFields" WHERE "action_id" IN (${copyIds})) <> ${input.copies.filter(copy => existing.some(pair => pair.copy === copy.id)).reduce((sum, copy) => sum + copy.fields.length, 0)}`,
       "The actions' names or fields changed since this file was generated; generate it again",
     ),
