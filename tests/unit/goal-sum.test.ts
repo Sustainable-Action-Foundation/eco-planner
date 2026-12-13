@@ -104,27 +104,33 @@ test.describe("goalSumSql", () => {
     const plan = await planGoalSum(input);
     const sql = goalSumSql([plan]);
     const starts = sql.statements.map(statement => statement.slice(0, statement.indexOf("(")).trim());
-    expect(starts).toEqual(["INSERT INTO `Recipes`", "INSERT INTO `DataSeries`", "INSERT INTO `DateRecords`", "INSERT INTO `_source_data_series`", "INSERT INTO `Goals`"]);
+    expect(starts).toEqual(["INSERT INTO \"Recipes\"", "INSERT INTO \"DataSeries\"", "INSERT INTO \"DateRecords\"", "INSERT INTO \"_source_data_series\"", "INSERT INTO \"Goals\""]);
     expect(sql.statements[2].match(/\('\d{4}-01-01', /g)).toHaveLength(3);
     expect(sql.statements[3].match(/\('[^']+', '[^']+'\)/g)).toHaveLength(4);
     const goalInsert = sql.statements[4];
     expect(goalInsert).toContain("'Cementindustri: total energianvändning'");
-    expect(goalInsert).toContain("'Key\\\\Industri\\\\Cementindustri\\\\Total energianvändning', 'LISTED', 'author-id', 'version-id'");
+    expect(goalInsert).toContain("E'Key\\\\Industri\\\\Cementindustri\\\\Total energianvändning', 'LISTED', 'author-id', 'version-id'");
     // No baseline, no history
     expect(goalInsert.endsWith(", NULL, NULL);")).toBe(true);
 
     expect(sql.guards).toHaveLength(3);
     expect(sql.guards[0]).toContain("already has a goal with this indicator parameter");
     // All six goals under the prefix, counted without LIKE
-    expect(sql.guards[1]).toContain("LEFT(`indicator_parameter`, 28) = 'Key\\\\Industri\\\\Cementindustri\\\\') <> 6");
+    expect(sql.guards[1]).toContain("starts_with(\"indicator_parameter\", E'Key\\\\Industri\\\\Cementindustri\\\\')) <> 6");
     // 4 + 4 + 3 + 4 source values adding up to 9.45
     expect(sql.guards[2]).toContain(") <> 15");
     expect(sql.guards[2]).toMatch(/- 9\.45\d*\) > 9\.45\d*e-9/);
-    expect(sql.check).toContain("<> 1\n");
-    expect(sql.verify).toContain("AS `cementindustri_goal`, 1 AS `cementindustri_goal_expected`");
-    expect(sql.verify).toContain("AS `cementindustri_values`, 3 AS `cementindustri_values_expected`");
-    expect(sql.verify).toContain("AS `cementindustri_source_links`, 4 AS `cementindustri_source_links_expected`");
-    expect(sql.verify).toContain("AS `cementindustri_years_off`, 0 AS");
+    expect(sql.check).toContain("IS DISTINCT FROM 1\n");
+    // One row per count: its name, what is stored, what the plan expects
+    const rows = sql.verify.split("\n").filter(line => line.startsWith("  ("));
+    expect(rows.map(row => [row.slice(3, row.indexOf(", ")), row.slice(row.lastIndexOf(", ") + 2).replace(/\),?$/, "")])).toEqual([
+      ["'cementindustri_goal'", "1"],
+      ["'cementindustri_values'", "3"],
+      ["'cementindustri_source_links'", "4"],
+      ["'cementindustri_years_off'", "0"],
+      ["'cementindustri_years_short'", "0"],
+    ]);
+    expect(sql.verify.endsWith(') AS counts ("count", "stored", "expected");')).toBe(true);
   });
 
   test("several sums share one file, each with its own guards", async () => {
@@ -139,12 +145,17 @@ test.describe("goalSumSql", () => {
     const plans = [await planGoalSum(input), steel];
     const sql = goalSumSql(plans);
     expect(sql.guards).toHaveLength(6);
-    expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO `Goals`"))).toHaveLength(2);
-    expect(sql.verify).toContain("`j_rn_och_st_l_goal`");
+    expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO \"Goals\""))).toHaveLength(2);
+    expect(sql.verify).toContain("('j_rn_och_st_l_goal', (");
     const file = goalSumSqlFile(plans, new Date("2026-11-11T08:00:00Z"));
-    expect(file.indexOf("Järn och stål: the version already has a goal")).toBeLessThan(file.indexOf("START TRANSACTION;"));
+    // Every guard is inside the one transaction, ahead of the first insert
+    expect(file.indexOf("\nBEGIN;\n")).toBeGreaterThan(-1);
+    expect(file.indexOf("\nBEGIN;\n")).toBeLessThan(file.indexOf("Cementindustri: the version already has a goal"));
+    const lastGuard = file.indexOf("Järn och stål: the summed goals'' values changed");
+    expect(lastGuard).toBeGreaterThan(-1);
+    expect(lastGuard).toBeLessThan(file.indexOf("INSERT INTO"));
     expect(file.indexOf("The stored rows do not match the plan")).toBeLessThan(file.indexOf("\nCOMMIT;"));
-    expect(file.match(/^START TRANSACTION;$/gm)).toHaveLength(1);
+    expect(file.match(/^BEGIN;$/gm)).toHaveLength(1);
   });
 });
 

@@ -2,6 +2,7 @@ import { expect, test } from "playwright/test";
 import { workshopActionId } from "../../scripts/lib/workshopImport";
 import { originalsToReport, originalsToSql, originalsToUndoSql, OriginalsPlacement, planWorkshopOriginals } from "../../scripts/lib/workshopOriginals";
 import type { ExistingCopy, OriginalsInput } from "../../scripts/lib/workshopOriginals";
+import { readPostgresLiteral } from "../lib/sql";
 
 /*
  * Originals for a workshop's per-org action sets: one original per workshop number, every
@@ -26,6 +27,11 @@ function copy(org: string, nr: string, name: string, extra: Partial<ExistingCopy
     ],
     ...extra,
   };
+}
+
+/** What the closing SELECT expects, per count: its rows are `('<name>', (<query>), <expected>)` */
+function expected(verify: string): Record<string, string> {
+  return Object.fromEntries(verify.split("\n").filter(line => line.startsWith("  (")).map(line => [line.slice(4, line.indexOf("', (")), line.slice(line.lastIndexOf(", ") + 2).replace(/\),?$/, "")]));
 }
 
 const input: OriginalsInput = {
@@ -76,28 +82,34 @@ test("the plan creates the org, a draft roadmap and the originals, links the cop
   // A copy that is gone, linked elsewhere or an origin itself stops the plan, and so does one edited since
   expect(sql.guards.some(guard => guard.includes("already has an origin"))).toBe(true);
   expect(sql.guards.some(guard => guard.includes("changed since this file was generated"))).toBe(true);
-  expect(sql.guards.some(guard => guard.includes("`domain` = 'umbrella.se'"))).toBe(true);
+  // An org name is taken whatever its case; a domain is stored in lower case and compared as it is
+  expect(sql.guards.some(guard => guard.includes(`lower("name") = lower('Umbrella') OR "domain" = 'umbrella.se'`))).toBe(true);
 
   const starts = (start: string) => sql.statements.filter(statement => statement.startsWith(start));
-  expect(starts("INSERT INTO `Orgs`")).toEqual([`INSERT INTO \`Orgs\` (\`id\`, \`name\`, \`domain\`, \`geo_area_code\`) VALUES ('${plan.orgId}', 'Umbrella', 'umbrella.se', NULL);`]);
-  expect(starts("INSERT INTO `AccessControls`")[0]).toContain("'ORG'");
-  expect(starts("INSERT INTO `RoadmapIterations`")[0]).toContain("'DRAFT', NULL");
-  expect(starts("INSERT INTO `Actions`")).toHaveLength(2);
-  expect(starts("INSERT INTO `Actions`").every(statement => statement.includes(`'${plan.iterationId}', NULL);`))).toBe(true);
+  expect(starts("INSERT INTO \"Orgs\"")).toEqual([`INSERT INTO "Orgs" ("id", "name", "domain", "geo_area_code") VALUES ('${plan.orgId}', 'Umbrella', 'umbrella.se', NULL);`]);
+  expect(starts("INSERT INTO \"AccessControls\"")[0]).toContain("'ORG'");
+  expect(starts("INSERT INTO \"RoadmapIterations\"")[0]).toContain("'DRAFT', NULL");
+  expect(starts("INSERT INTO \"Actions\"")).toHaveLength(2);
+  expect(starts("INSERT INTO \"Actions\"").every(statement => statement.includes(`'${plan.iterationId}', NULL);`))).toBe(true);
   // Strings are escaped, and the description keeps its type
-  expect(starts("INSERT INTO `ActionFields`")[0]).toContain("'DESCRIPTION', 'It''s a \\\\ comment', 'PARAGRAPH', 1");
+  expect(starts("INSERT INTO \"ActionFields\"")[0]).toContain("'DESCRIPTION', E'It''s a \\\\ comment', 'PARAGRAPH', 1");
+  expect(readPostgresLiteral("E'It''s a \\\\ comment'")).toBe("It's a \\ comment");
+  // The roadmap is not hidden: a boolean, not 0
+  expect(starts("INSERT INTO \"Roadmaps\"")[0]).toContain("'Umbrella', NULL, FALSE, NULL, ");
   // No membership is created: the org starts without members
   expect(sql.statements.some(statement => statement.includes("OrgMemberships"))).toBe(false);
 
-  const [existing, further] = starts("UPDATE `Actions`");
+  const [existing, further] = starts("UPDATE \"Actions\"");
   expect(existing).toContain(`WHEN 'Boden-A-01' THEN '${plan.originals[0].id}'`);
   expect(existing).toContain(`WHEN 'Luleå-A-02' THEN '${plan.originals[1].id}'`);
-  expect(existing).toContain("c.`origin_action_id` IS NULL");
+  expect(existing).toContain('c."origin_action_id" IS NULL');
+  // The column that is set is not qualified in PostgreSQL
+  expect(existing.startsWith('UPDATE "Actions" c SET "origin_action_id" = CASE c."id" WHEN ')).toBe(true);
+  expect(further).toContain('AND c."origin_action_id" IS NULL AND NOT EXISTS (SELECT 1 FROM "Actions" d WHERE d."origin_action_id" = c."id");');
   // The further import's actions are linked only if they exist: the update names ids that may match nothing
   expect(further).toContain(`WHEN '${workshopActionId("other-workshop", "sundsvall", "A-02")}' THEN '${plan.originals[1].id}'`);
-  expect(sql.statements.indexOf(existing)).toBeGreaterThan(sql.statements.lastIndexOf(starts("INSERT INTO `Actions`")[1]));
-  expect(sql.verify).toContain("4 AS `copies_linked_expected`");
-  expect(sql.verify).toContain("0 AS `further_copies_present_but_unlinked_expected`");
+  expect(sql.statements.indexOf(existing)).toBeGreaterThan(sql.statements.lastIndexOf(starts("INSERT INTO \"Actions\"")[1]));
+  expect(expected(sql.verify)).toMatchObject({ org: "1", roadmap: "1", originals: "2", original_fields: "8", copies_linked: "4", further_copies_present_but_unlinked: "0" });
   expect(originalsToSql(planWorkshopOriginals(input))).toEqual(sql);
 });
 
@@ -105,9 +117,9 @@ test("in the shared database the originals have no roadmap, and the report says 
   const plan = planWorkshopOriginals({ ...input, placement: OriginalsPlacement.Database, org: { ...input.org, domain: null } });
   const sql = originalsToSql(plan);
   expect(sql.statements.some(statement => /INSERT INTO `(AccessControls|Roadmaps|RoadmapIterations)`/.test(statement))).toBe(false);
-  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO `Actions`")).every(statement => statement.endsWith("NULL, NULL);"))).toBe(true);
+  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO \"Actions\"")).every(statement => statement.endsWith("NULL, NULL);"))).toBe(true);
   expect(sql.statements[0]).toContain("'Umbrella', NULL, NULL");
-  expect(sql.verify).toContain("0 AS `roadmap_expected`");
+  expect(expected(sql.verify)).toMatchObject({ org: "1", roadmap: "0", originals: "2" });
   expect(originalsToReport(plan, [])).toContain("syns för alla");
   expect(originalsToReport(planWorkshopOriginals(input), [])).toContain("som utkast");
 });
@@ -115,16 +127,15 @@ test("in the shared database the originals have no roadmap, and the report says 
 test("the undo unlinks every copy and deletes what the plan created, unless the org has got a life of its own", () => {
   const plan = planWorkshopOriginals(input);
   const undo = originalsToUndoSql(plan);
-  expect(undo.guards[0]).toContain("`OrgMemberships`");
-  expect(undo.guards[1]).toContain("`Effects`");
+  expect(undo.guards[0]).toContain('"OrgMemberships"');
+  expect(undo.guards[1]).toContain('"Effects"');
   // A copy made by someone else since is not the plan's to unlink
   expect(undo.guards[1]).toContain("NOT IN ('Boden-A-01', 'Luleå-A-01', 'Boden-A-02', 'Luleå-A-02'");
-  expect(undo.statements[0]).toBe(`UPDATE \`Actions\` SET \`origin_action_id\` = NULL WHERE \`origin_action_id\` IN ('${plan.originals[0].id}', '${plan.originals[1].id}');`);
-  expect(undo.statements.at(-1)).toBe(`DELETE FROM \`Orgs\` WHERE \`id\` = '${plan.orgId}';`);
+  expect(undo.statements[0]).toBe(`UPDATE "Actions" SET "origin_action_id" = NULL WHERE "origin_action_id" IN ('${plan.originals[0].id}', '${plan.originals[1].id}');`);
+  expect(undo.statements.at(-1)).toBe(`DELETE FROM "Orgs" WHERE "id" = '${plan.orgId}';`);
   const at = (start: string) => undo.statements.findIndex(statement => statement.startsWith(start));
-  expect(at("UPDATE `Actions`")).toBeLessThan(at("DELETE FROM `Actions`"));
-  expect(at("DELETE FROM `Actions`")).toBeLessThan(at("DELETE FROM `RoadmapIterations`"));
-  expect(at("DELETE FROM `AccessControls`")).toBeLessThan(at("DELETE FROM `Orgs`"));
-  expect(undo.verify).toContain("0 AS `copies_linked_expected`");
-  expect(undo.verify).toContain("further_copies_still_linked");
+  expect(at("UPDATE \"Actions\"")).toBeLessThan(at("DELETE FROM \"Actions\""));
+  expect(at("DELETE FROM \"Actions\"")).toBeLessThan(at("DELETE FROM \"RoadmapIterations\""));
+  expect(at("DELETE FROM \"AccessControls\"")).toBeLessThan(at("DELETE FROM \"Orgs\""));
+  expect(expected(undo.verify)).toMatchObject({ org: "0", roadmap: "0", originals: "0", original_fields: "0", copies_linked: "0", further_copies_still_linked: "0" });
 });

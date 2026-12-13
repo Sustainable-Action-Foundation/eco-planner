@@ -13,7 +13,8 @@
  *   yarn tsx --conditions=react-server scripts/prisma/sum-goals.ts \
  *     --version <version id> --author <user id> --prefix "Key\Industri\Cementindustri" [--prefix ...]
  *       # markdown report on stdout, writes nothing
- *   ... --sql <file>          also writes one transaction to run on the target db with the mariadb client
+ *   ... --sql <file>          also writes one transaction to run on the target db with psql (the file's
+ *                             first lines say how; see scripts/lib/planSql.ts)
  *   ... --write               writes straight to DATABASE_URL (the same statements, one connection)
  *   ... --report <file>       the report to a file instead of stdout
  *   ... --leaf <text>         last segment of the new goals' indicator parameter, under the prefix
@@ -79,7 +80,7 @@ async function main() {
       name: true,
       indicator_parameter: true,
       listing: true,
-      data_series: { select: { id: true, unit: true, values: { select: { timestamp: true, value: true } } } },
+      data_series: { select: { id: true, unit: true, values: { select: { timestamp: true, value: true }, orderBy: { timestamp: "asc" } } } },
     },
   });
 

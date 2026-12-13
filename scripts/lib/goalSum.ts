@@ -25,8 +25,9 @@ import { UnitFlags } from "@/types/enums";
 import type { DataSeriesVariable } from "@/functions/recipe/types";
 import type { DataSeries, DateValues } from "@/types";
 import { richText } from "./areaCopy";
-import { goalStatement, raiseIf, seriesStatements, sqlFile, sqlNumber, sqlString, storedChecks } from "./planSql";
+import { goalStatement, raiseIf, seriesStatements, sqlFile, storedChecks } from "./planSql";
 import type { PlanSql, SeriesRow, StoredCount } from "./planSql";
+import { sqlNumber, sqlString } from "./sqlLiterals";
 
 /** A goal under the prefix, as read from the database. */
 export type SumSourceGoal = {
@@ -191,17 +192,17 @@ export function goalSumSql(plans: PlannedSum[]): PlanSql {
     const sources = series.sourceIds.map(sqlString).join(", ");
     const sourceValues = plan.summed.flatMap(goal => Object.values(goal.dateValues));
     const group = prefixGroup(input.prefix);
-    const newGoal = `SELECT COUNT(*) FROM \`Goals\` g WHERE g.\`roadmap_iteration_id\` = ${iteration} AND g.\`indicator_parameter\` = ${sqlString(input.indicatorParameter)}`;
+    const newGoal = `SELECT COUNT(*) FROM "Goals" g WHERE g."roadmap_iteration_id" = ${iteration} AND g."indicator_parameter" = ${sqlString(input.indicatorParameter)}`;
 
     guards.push(
       raiseIf(`(${newGoal}) > 0`, `${group}: the version already has a goal with this indicator parameter; nothing written`),
-      // LEFT rather than LIKE: the prefix is full of backslashes
+      // starts_with rather than LIKE: the prefix is full of backslashes, which LIKE reads as escapes
       raiseIf(
-        `(SELECT COUNT(*) FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${iteration} AND LEFT(\`indicator_parameter\`, ${prefix.length}) = ${sqlString(prefix)}) <> ${input.goals.length}`,
+        `(SELECT COUNT(*) FROM "Goals" WHERE "roadmap_iteration_id" = ${iteration} AND starts_with("indicator_parameter", ${sqlString(prefix)})) <> ${input.goals.length}`,
         `${group}: the goals under the prefix changed since this file was generated; nothing written`,
       ),
       raiseIf(
-        `(SELECT COUNT(*) FROM \`DateRecords\` WHERE \`data_series_id\` IN (${sources})) <> ${sourceValues.length}\n     OR ${closeTo(`SELECT SUM(\`value\`) FROM \`DateRecords\` WHERE \`data_series_id\` IN (${sources})`, sourceValues.reduce((sum, value) => sum + value, 0))}`,
+        `(SELECT COUNT(*) FROM "DateRecords" WHERE "data_series_id" IN (${sources})) <> ${sourceValues.length}\n     OR ${closeTo(`SELECT SUM("value") FROM "DateRecords" WHERE "data_series_id" IN (${sources})`, sourceValues.reduce((sum, value) => sum + value, 0))}`,
         `${group}: the summed goals' values changed since this file was generated; nothing written`,
       ),
     );
@@ -224,14 +225,14 @@ export function goalSumSql(plans: PlannedSum[]): PlanSql {
     );
 
     const key = group.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "sum";
-    const seriesOfGoal = `SELECT g.\`data_series_id\` FROM \`Goals\` g WHERE g.\`id\` = ${sqlString(plan.goalId)}`;
+    const seriesOfGoal = `SELECT g."data_series_id" FROM "Goals" g WHERE g."id" = ${sqlString(plan.goalId)}`;
     stored.push(
       [`${key}_goal`, newGoal, 1],
-      [`${key}_values`, `SELECT COUNT(*) FROM \`DateRecords\` WHERE \`data_series_id\` = (${seriesOfGoal})`, Object.keys(series.dateValues).length],
-      [`${key}_source_links`, `SELECT COUNT(*) FROM \`_source_data_series\` l JOIN \`DataSeries\` d ON d.\`recipe_used_id\` = l.\`B\` WHERE d.\`id\` = (${seriesOfGoal})`, plan.summed.length],
+      [`${key}_values`, `SELECT COUNT(*) FROM "DateRecords" WHERE "data_series_id" = (${seriesOfGoal})`, Object.keys(series.dateValues).length],
+      [`${key}_source_links`, `SELECT COUNT(*) FROM "_source_data_series" l JOIN "DataSeries" d ON d."recipe_used_id" = l."B" WHERE d."id" = (${seriesOfGoal})`, plan.summed.length],
       // Every stored year against the sources added up by the database itself
-      [`${key}_years_off`, `SELECT COUNT(*) FROM \`DateRecords\` t WHERE t.\`data_series_id\` = (${seriesOfGoal}) AND ABS(t.\`value\` - (SELECT SUM(s.\`value\`) FROM \`DateRecords\` s WHERE s.\`timestamp\` = t.\`timestamp\` AND s.\`data_series_id\` IN (${sources}))) > 1e-9 * GREATEST(1, ABS(t.\`value\`))`, 0],
-      [`${key}_years_short`, `SELECT COUNT(*) FROM \`DateRecords\` t WHERE t.\`data_series_id\` = (${seriesOfGoal}) AND (SELECT COUNT(*) FROM \`DateRecords\` s WHERE s.\`timestamp\` = t.\`timestamp\` AND s.\`data_series_id\` IN (${sources})) <> ${plan.summed.length}`, 0],
+      [`${key}_years_off`, `SELECT COUNT(*) FROM "DateRecords" t WHERE t."data_series_id" = (${seriesOfGoal}) AND ABS(t."value" - (SELECT SUM(s."value") FROM "DateRecords" s WHERE s."timestamp" = t."timestamp" AND s."data_series_id" IN (${sources}))) > 1e-9 * GREATEST(1, ABS(t."value"))`, 0],
+      [`${key}_years_short`, `SELECT COUNT(*) FROM "DateRecords" t WHERE t."data_series_id" = (${seriesOfGoal}) AND (SELECT COUNT(*) FROM "DateRecords" s WHERE s."timestamp" = t."timestamp" AND s."data_series_id" IN (${sources})) <> ${plan.summed.length}`, 0],
     );
   }
 

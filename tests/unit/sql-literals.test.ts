@@ -2,7 +2,8 @@ import { expect, test } from "playwright/test";
 
 import { originPlanToSql } from "../../scripts/lib/actionOrigins";
 import type { OriginPlan } from "../../scripts/lib/actionOrigins";
-import { sqlDate, sqlIdentifier, sqlNumber, sqlString } from "../../scripts/lib/sqlLiterals";
+import { raiseIf, sameIgnoringCase, sqlFile, storedChecks } from "../../scripts/lib/planSql";
+import { sqlBoolean, sqlDate, sqlIdentifier, sqlNumber, sqlString } from "../../scripts/lib/sqlLiterals";
 import { readPostgresLiteral } from "../lib/sql";
 
 /*
@@ -51,6 +52,41 @@ test.describe("sql literals", () => {
     expect(() => sqlNumber(Number.NaN)).toThrow();
     expect(sqlDate("2020-01-01T00:00:00.000Z")).toBe("'2020-01-01'");
     expect(sqlIdentifier("order")).toBe('"order"');
+    expect([sqlBoolean(true), sqlBoolean(false)]).toEqual(["TRUE", "FALSE"]);
+  });
+
+  test("a guard is a block that raises its message as written, whatever the texts hold", () => {
+    expect(raiseIf("1 = 1", "100% wrong; it's off")).toBe("DO $guard$\nBEGIN\n  IF 1 = 1 THEN\n    RAISE EXCEPTION USING MESSAGE = '100% wrong; it''s off';\n  END IF;\nEND\n$guard$;");
+    // A name holding the quoting tag cannot end the block early
+    const awkward = raiseIf(`"name" = ${sqlString("a $guard$ b")}`, "taken");
+    expect(awkward.startsWith("DO $guard2$\n")).toBe(true);
+    expect(awkward.endsWith("\n$guard2$;")).toBe(true);
+    expect(awkward.match(/\$guard2\$/g)).toHaveLength(2);
+    expect(sameIgnoringCase('"name"', "Viable Cities")).toBe(`lower("name") = lower('Viable Cities')`);
+  });
+
+  test("the stored counts are checked inside the transaction and shown as rows after it", () => {
+    const { check, verify } = storedChecks([["a_goals", 'SELECT COUNT(*) FROM "Goals"', 3], ["a name longer than a column name may be, which is sixty-three bytes in PostgreSQL", "SELECT 0", 0]]);
+    // A count that comes back as NULL is a mismatch too
+    expect(check).toContain('IF (SELECT COUNT(*) FROM "Goals") IS DISTINCT FROM 3\n     OR (SELECT 0) IS DISTINCT FROM 0 THEN');
+    expect(check).toContain("RAISE EXCEPTION USING MESSAGE = 'The stored rows do not match the plan; rolled back';");
+    expect(verify).toBe("SELECT * FROM (VALUES\n  ('a_goals', (SELECT COUNT(*) FROM \"Goals\"), 3),\n  ('a name longer than a column name may be, which is sixty-three bytes in PostgreSQL', (SELECT 0), 0)\n) AS counts (\"count\", \"stored\", \"expected\");");
+
+    const file = sqlFile(["First line", "Second line"], { guards: ["GUARD;"], statements: ["INSERT;"], check, verify });
+    expect(file.split("\n").slice(0, 8)).toEqual([
+      "-- First line",
+      "-- Second line",
+      "-- Apply with psql. The first error stops the run and nothing is written:",
+      '--   psql --no-psqlrc --set ON_ERROR_STOP=1 --file this-file.sql "<connection string>"',
+      "\\set ON_ERROR_STOP on",
+      "SET client_encoding = 'UTF8';",
+      "BEGIN;",
+      "GUARD;",
+    ]);
+    expect(file.indexOf("GUARD;")).toBeLessThan(file.indexOf("INSERT;"));
+    expect(file.indexOf("INSERT;")).toBeLessThan(file.indexOf(check));
+    expect(file.indexOf(check)).toBeLessThan(file.indexOf("\nCOMMIT;\n"));
+    expect(file.endsWith(`${verify}\n`)).toBe(true);
   });
 
   test("the action origin sql quotes identifiers for postgres and keeps awkward text intact", () => {

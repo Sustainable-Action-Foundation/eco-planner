@@ -15,7 +15,8 @@
  *   yarn tsx --conditions=react-server scripts/prisma/copy-national-to-area.ts \
  *     --source <roadmap or version id> --area <geo area code> --org <org id> --author <user id> --name "<roadmap name>"
  *       # markdown report on stdout, writes nothing
- *   ... --sql <file>         also writes one transaction to run on the target db with the mariadb client
+ *   ... --sql <file>         also writes one transaction to run on the target db with psql (the file's
+ *                            first lines say how; see scripts/lib/planSql.ts)
  *   ... --write              writes straight to DATABASE_URL (the same statements, one connection)
  *   ... --report <file>      the report to a file instead of stdout
  *   ... --statistics <file>  keeps the fetched statistics in the file and reads them from it when it

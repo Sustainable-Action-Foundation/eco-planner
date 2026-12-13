@@ -56,8 +56,18 @@
  * copy of, e.g. another org's original of the same workshop action: the link is made if that action
  * exists when the SQL runs, so the plan applies before or after the plan that creates the originals.
  * "Mål-id" holds zero or more goal ids (comma separated) that must exist in the goal export.
- * The goal export is `mariadb --batch` output with the columns goal_id, name, indicator_parameter,
- * roadmap_id, roadmap_name, version, status, hidden.
+ *
+ * The goal export is PostgreSQL's COPY text format with a header row and at least the columns
+ * goal_id, name, indicator_parameter, roadmap_id, roadmap_name, version, status, hidden. From a
+ * copy of the target (further columns, for the people matching rows to goals, are ignored):
+ *   psql --no-psqlrc "<connection string>" --command 'COPY (
+ *     SELECT g."id" AS goal_id, g."name", g."indicator_parameter", r."id" AS roadmap_id, r."name" AS roadmap_name,
+ *            i."version", i."status", r."hidden"
+ *     FROM "Goals" g JOIN "RoadmapIterations" i ON i."id" = g."roadmap_iteration_id" JOIN "Roadmaps" r ON r."id" = i."roadmap_id"
+ *     ORDER BY r."name", i."version", g."indicator_parameter", g."id"
+ *   ) TO STDOUT WITH (FORMAT text, HEADER)' > prod-goals.tsv
+ *
+ * The three SQL files are applied with psql, the plan first; each file's first lines say how.
  *
  * Ids are derived from the workshop, the org and the row's Nr, so the same review file always
  * yields the same plan, and the SQL refuses to run where it is already applied.

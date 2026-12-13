@@ -33,6 +33,11 @@ export function sqlDate(isoIsh: string): string {
   return sqlString(new Date(isoIsh).toISOString().slice(0, 10));
 }
 
+/** A `boolean` column takes no 0 or 1 */
+export function sqlBoolean(value: boolean): string {
+  return value ? "TRUE" : "FALSE";
+}
+
 /** A quoted identifier. Always quote: the tables are mixed case, and `order` is a reserved word. */
 export function sqlIdentifier(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
