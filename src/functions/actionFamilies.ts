@@ -20,7 +20,8 @@ export function foldActionFamilies<T extends FamilyMember>(actions: T[]): T[] {
 /**
  * Replaces the counted copies a reader selected (`actionFamilySelection`) with their number.
  * Every reader that selects them returns its actions through this, so the copies themselves
- * never leave the reader.
+ * never leave the reader: they include copies the viewer may not see, of which only the number
+ * may be told.
  */
 export function withImplementations<T extends { derived_actions: { org_id: string }[] }>(action: T): Omit<T, "derived_actions"> & { implementations: number } {
   const { derived_actions, ...rest } = action;

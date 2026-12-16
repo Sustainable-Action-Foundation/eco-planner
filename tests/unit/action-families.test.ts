@@ -8,9 +8,9 @@ import { contexts } from "../lib/access-contexts";
 /*
  * An action family is an original and the copies other orgs hold of it. A list that mixes orgs
  * shows one row per family, folded among the rows that match the current search and filters,
- * and an original says how many orgs have a copy. Both follow the viewer: the list only ever
- * holds what the viewer may see, and the copies that are counted are selected with the same
- * visibility filter.
+ * and an original says how many orgs have a copy. The list only ever holds what the viewer may
+ * see, and a hidden original is not named; the count takes every copy, hidden ones included, and
+ * the readers deliver only the number.
  */
 
 type Row = { id: string, origin_action_id: string | null, org_id: string };
@@ -72,14 +72,15 @@ test.describe("implementationCount", () => {
 test.describe("the family in an action list follows the viewer", () => {
   const viewers = { anonymous: contexts.anonymous, orgless: contexts.orgless, member: contexts.member, manager: contexts.manager, superAdmin: contexts.superAdmin };
 
+  test("every copy is counted, the hidden ones too, and only its org is read", () => {
+    // No visibility filter: the number is the same for every viewer
+    expect(countedCopiesSelection).toEqual({ select: { org_id: true } });
+    expect(countedCopiesSelection).not.toHaveProperty("where");
+  });
+
   for (const [viewer, ctx] of Object.entries(viewers)) {
-    test(`hidden copies are not counted (${viewer})`, () => {
-      // The counted copies are narrowed in the query with the filter the lists and the neighbours use
-      const counted = countedCopiesSelection(ctx);
-      expect(counted.where).toEqual(visibleActionsWHERE(ctx));
-      // Only the owning org is read from a counted copy: enough to count, nothing to show
-      expect(counted.select).toEqual({ org_id: true });
-      expect(actionFamilySelection(ctx).derived_actions).toEqual(counted);
+    test(`the counted copies are the same for everyone (${viewer})`, () => {
+      expect(actionFamilySelection(ctx).derived_actions).toEqual(countedCopiesSelection);
     });
 
     test(`a hidden original is not named (${viewer})`, () => {
@@ -94,14 +95,17 @@ test.describe("the family in an action list follows the viewer", () => {
   }
 
   test("a visitor's filter is not a member's", () => {
-    // Guards the tests above against a filter that ignores the viewer
-    expect(countedCopiesSelection(contexts.anonymous).where).not.toEqual(countedCopiesSelection(contexts.member).where);
+    // Guards the original's filter above against one that ignores the viewer
+    expect(actionFamilySelection(contexts.anonymous).origin_action.where).not.toEqual(actionFamilySelection(contexts.member).origin_action.where);
   });
 
   test("a reader delivers the number, not the copies it was counted from", () => {
-    // An original with three copies, one of them hidden from the viewer and so not returned by the query
-    const row = { id: "a", origin_action_id: null, origin_action: null, derived_actions: [{ org_id: "x" }, { org_id: "y" }] };
-    expect(withImplementations(row)).toEqual({ id: "a", origin_action_id: null, origin_action: null, implementations: 2 });
+    // An original with three copies in two orgs, one of them hidden from the viewer: all are counted
+    const row = { id: "a", origin_action_id: null, origin_action: null, derived_actions: [{ org_id: "x" }, { org_id: "y" }, { org_id: "hidden-org" }] };
+    const delivered = withImplementations(row);
+    expect(delivered).toEqual({ id: "a", origin_action_id: null, origin_action: null, implementations: 3 });
+    // Nothing of the copies is left, not even the org of the hidden one
+    expect(JSON.stringify(delivered)).not.toContain("hidden-org");
     // A copy has none of its own
     expect(withImplementations({ id: "a1", origin_action_id: "a", derived_actions: [] })).toEqual({ id: "a1", origin_action_id: "a", implementations: 0 });
   });

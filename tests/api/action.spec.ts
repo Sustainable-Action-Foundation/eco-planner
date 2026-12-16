@@ -2,8 +2,10 @@ import { expect, test } from "../lib/users";
 import type { APIRequestContext } from "playwright/test";
 import type { ActionField, PageEntity } from "../lib/api";
 import {
-  createAction, createGoal, createIteration, createRoadmap, deleteAction, deleteRoadmap, expectPageStatus, flightPayload, groupIdByName, pageEntity, pageEntityWhen, pageStatus, postJson, putJson, Seed, yearlyDateValues,
+  createAction, createGoal, createIteration, createRoadmap, deleteAction, deleteRoadmap, expectPageStatus, flightPayload, groupIdByName, orgIdByName, pageEntity, pageEntityWhen, pageStatus, postJson, putJson, requestAs, Seed, yearlyDateValues,
 } from "../lib/api";
+import { memberSlug } from "../../scripts/prisma/seed/places";
+import { iterationPath } from "../../src/functions/versionSlug";
 
 /*
  * Contract of /api/action: descriptive fields keep their order, roadmapless
@@ -159,41 +161,109 @@ test.describe("Origin", () => {
     await expect.poll(() => flightPayload(admin, `/action/${originId}`), { timeout: 60_000 }).not.toContain('"data-testid":"action-neighbours"');
   });
 
-  test("the action list counts only the copies the viewer may see and names only an original they may see", async ({ admin, anita, anon, sandbox }) => {
-    /** The action as `/actions` delivers it to the list (null when the viewer's list lacks it) */
-    const listed = (request: APIRequestContext, id: string) => pageEntity(request, "/actions", id);
-    // Only the org's managers (and the super admin) see this one
-    const hiddenRoadmapId = await createRoadmap(admin, sandbox.orgId, { name: `Hidden ${sandbox.label}`, access: { sharing: "GROUPS", grants: [] } });
+  test("hidden copies are counted, and nothing but the number reaches a viewer who cannot see them", async ({ playwright, baseURL, admin, anita, anon, sandbox }) => {
+    /** The action as a page delivers it to a list (null when the viewer's list lacks it) */
+    const listed = (request: APIRequestContext, id: string, url = "/actions") => pageEntity(request, url, id);
+    /** The `data-count` of an element on the action page (null when the page has none) */
+    const pageCount = async (request: APIRequestContext, actionId: string, testId: string) => {
+      const text = await flightPayload(request, `/action/${actionId}`);
+      return Number(text.match(new RegExp(`"data-testid":"${testId}","data-count":(\\d+)`))?.[1] ?? Number.NaN);
+    };
+    // A plain member of an org that holds no copy, and the manager of the org that holds the hidden ones
+    const maja = await requestAs(playwright, baseURL, memberSlug("Maja Sandberg")); // Bodens kommun
+    const lars = await requestAs(playwright, baseURL, memberSlug("Lars Niia")); // Kiruna kommun, manager
+    const kirunaId = await orgIdByName(admin, "Kiruna kommun");
+    // Kiruna's managers (and the super admin) see this one, nobody else
+    const hiddenRoadmapName = `Hidden copies ${sandbox.label}`;
+    const hiddenRoadmapId = await createRoadmap(admin, kirunaId, { name: hiddenRoadmapName, access: { sharing: "GROUPS", grants: [] } });
+    // Everyone sees this one
+    const publicRoadmapId = await createRoadmap(admin, sandbox.orgId, { name: `Public copies ${sandbox.label}`, access: { sharing: "PUBLIC", grants: [] } });
     // In the shared action database: anyone sees it
     const originId = await createAction(admin, undefined, { orgId: sandbox.orgId, name: `Shared origin ${sandbox.label}` });
     try {
       const hiddenIterationId = await createIteration(admin, hiddenRoadmapId);
+      const publicIterationId = await createIteration(admin, publicRoadmapId);
+      const publicCopyId = await createAction(admin, publicIterationId, { name: `Public copy ${sandbox.label}`, originActionId: originId });
+      const hiddenCopyName = `Hidden copy ${sandbox.label}`;
+      const hiddenCopyId = await createAction(admin, hiddenIterationId, { name: hiddenCopyName, originActionId: originId });
+      // An original in a public version whose only copy is hidden: listed by the version page too
+      const loneOriginId = await createAction(admin, publicIterationId, { name: `Lone origin ${sandbox.label}` });
+      const loneCopyName = `Lone hidden copy ${sandbox.label}`;
+      const loneCopyId = await createAction(admin, hiddenIterationId, { name: loneCopyName, originActionId: loneOriginId });
 
-      // A copy only the managers see counts for them and for nobody else, and is not in the others' lists
-      const hiddenCopyId = await createAction(admin, hiddenIterationId, { name: `Hidden copy ${sandbox.label}`, originActionId: originId });
-      await expect.poll(async () => (await listed(admin, originId))?.implementations, { timeout: 60_000 }).toBe(1);
-      await expect.poll(async () => (await listed(anita, originId))?.implementations, { timeout: 60_000 }).toBe(0);
-      expect((await listed(anon, originId))?.implementations).toBe(0);
-      for (const outsider of [anita, anon]) {
-        expect(await flightPayload(outsider, "/actions"), "a hidden copy is not delivered").not.toContain(hiddenCopyId);
+      // Two orgs hold copies (the original's own org, publicly, and Kiruna, hidden): everyone is told 2
+      for (const viewer of [admin, lars, maja, anita, anon]) {
+        await expect.poll(async () => (await listed(viewer, originId))?.implementations, { timeout: 60_000 }).toBe(2);
+        await expect.poll(() => pageCount(viewer, originId, "action-neighbours-description"), { timeout: 60_000 }).toBe(2);
+        // The original whose only copy is hidden counts it as well, in the action list and the version's
+        await expect.poll(async () => (await listed(viewer, loneOriginId))?.implementations, { timeout: 60_000 }).toBe(1);
+        expect((await listed(viewer, loneOriginId, iterationPath(publicRoadmapId, 1)))?.implementations).toBe(1);
+        expect(await pageCount(viewer, loneOriginId, "action-neighbours-description")).toBe(1);
       }
 
-      // A copy under the org-shared sandbox counts for the org's members, still not for visitors
-      await createAction(admin, sandbox.iterationId, { name: `Member copy ${sandbox.label}`, originActionId: originId });
-      await expect.poll(async () => (await listed(anita, originId))?.implementations, { timeout: 60_000 }).toBe(1);
-      expect((await listed(anon, originId))?.implementations).toBe(0);
-      // Both copies are the same org's: one implementation, however many copies it holds
-      expect((await listed(admin, originId))?.implementations).toBe(1);
+      // Those who may see the hidden copies get them listed, and no "not shown" line
+      for (const insider of [admin, lars]) {
+        const page = await flightPayload(insider, `/action/${originId}`);
+        expect(page).toContain(`"href":"/action/${hiddenCopyId}"`);
+        expect(page).not.toContain('"data-testid":"action-hidden-neighbours"');
+        expect(await flightPayload(insider, `/action/${loneOriginId}`)).toContain(`"href":"/action/${loneCopyId}"`);
+      }
+
+      // The others are told how many orgs are left out, and nothing else about them
+      // Values that exist only through the hidden copies; the org holding them may own public actions of its own
+      const hiddenValues = [hiddenCopyId, hiddenCopyName, loneCopyId, loneCopyName, hiddenRoadmapId, hiddenRoadmapName, hiddenIterationId];
+      const hiddenOrg = [kirunaId, "Kiruna kommun"];
+      for (const outsider of [maja, anita, anon]) {
+        const originPage = await flightPayload(outsider, `/action/${originId}`);
+        expect(originPage, "the visible copy is listed").toContain(`"href":"/action/${publicCopyId}"`);
+        expect(await pageCount(outsider, originId, "action-hidden-neighbours")).toBe(1);
+
+        // Every copy hidden: the count and the "not shown" line, but no list
+        const lonePage = await flightPayload(outsider, `/action/${loneOriginId}`);
+        expect(lonePage).toContain('"data-testid":"action-neighbours"');
+        expect(lonePage).not.toContain('"data-testid":"action-neighbour-list"');
+        expect(await pageCount(outsider, loneOriginId, "action-hidden-neighbours")).toBe(1);
+
+        const versionPath = iterationPath(publicRoadmapId, 1);
+        const payloads = {
+          "/actions": await flightPayload(outsider, "/actions"),
+          "/actions (HTML)": await (await outsider.get("/actions")).text(),
+          "version page": await flightPayload(outsider, versionPath),
+          [`/action/${originId}`]: originPage,
+          [`/action/${loneOriginId}`]: lonePage,
+          [`/action/${loneOriginId} (HTML)`]: await (await outsider.get(`/action/${loneOriginId}`)).text(),
+        };
+        // The pages of the originals, and the originals' rows in the lists, do not name the hidden copies' org either
+        const originViews = {
+          [`/action/${originId}`]: originPage,
+          [`/action/${loneOriginId}`]: lonePage,
+          "original's row in /actions": JSON.stringify(await listed(outsider, originId)),
+          "lone original's row in /actions": JSON.stringify(await listed(outsider, loneOriginId)),
+          "lone original's row on the version page": JSON.stringify(await listed(outsider, loneOriginId, versionPath)),
+        };
+        for (const [where, payload] of Object.entries(payloads)) {
+          for (const value of hiddenValues) {
+            expect(payload.includes(value), `${where} carries "${value}"`).toBe(false);
+          }
+        }
+        for (const [where, payload] of Object.entries(originViews)) {
+          for (const value of hiddenOrg) {
+            expect(payload.includes(value), `${where} carries "${value}"`).toBe(false);
+          }
+        }
+      }
 
       // A copy of an original the viewer may not see says nothing about that original
       const hiddenOriginId = await createAction(admin, hiddenIterationId, { name: `Hidden origin ${sandbox.label}` });
       const orphanedCopyId = await createAction(admin, sandbox.iterationId, { name: `Copy of hidden ${sandbox.label}`, originActionId: hiddenOriginId });
-      await expect.poll(async () => (await listed(admin, orphanedCopyId))?.origin_action, { timeout: 60_000 }).toMatchObject({ id: hiddenOriginId, org: { name: Seed.orgName } });
-      await expect.poll(async () => await listed(anita, orphanedCopyId), { timeout: 60_000 }).toMatchObject({ origin_action: null });
+      await expect.poll(async () => (await listed(admin, orphanedCopyId))?.origin_action, { timeout: 60_000 }).toMatchObject({ id: hiddenOriginId, org: { name: "Kiruna kommun" } });
+      await expect.poll(async () => await listed(anita, orphanedCopyId), { timeout: 60_000 }).toMatchObject({ origin_action: null, implementations: 0 });
     }
     finally {
       await deleteAction(admin, originId);
+      await deleteRoadmap(admin, publicRoadmapId);
       await deleteRoadmap(admin, hiddenRoadmapId);
+      await Promise.all([maja.dispose(), lars.dispose()]);
     }
   });
 
@@ -230,7 +300,10 @@ test.describe("Origin", () => {
       // The manager sees it, so for her it is a legal origin; anita then sees the copy but not its hidden origin
       const copyId = await createAction(admin, editableIterationId, { name: `Copy ${sandbox.label}`, originActionId: hiddenActionId });
       expect((await pageEntity(anita, `/action/${copyId}`, copyId))?.origin_action_id).toBe(hiddenActionId);
-      expect(await flightPayload(anita, `/action/${copyId}`), "hidden neighbours are not listed").not.toContain(`"href":"/action/${hiddenActionId}"`);
+      const copyPage = await flightPayload(anita, `/action/${copyId}`);
+      expect(copyPage, "hidden neighbours are not listed").not.toContain(`"href":"/action/${hiddenActionId}"`);
+      // Nor counted: the copy's page tells nothing about a hidden original or its other copies
+      expect(copyPage).not.toContain('"data-testid":"action-neighbours"');
     }
     finally {
       await deleteRoadmap(admin, editableRoadmapId);

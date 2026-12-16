@@ -11,8 +11,8 @@ import { cacheTag } from "next/cache";
 /**
  * The visible actions as the action list cards show them (name, years, owning org, fields, author,
  * and the family: the original of a copy, the number of implementations of an original),
- * optionally only those owned by one org. The family is read with the viewer's access like the
- * list: a hidden original or copy is neither named nor counted. Unlike `getActions` this leaves
+ * optionally only those owned by one org. A hidden original is not named; hidden copies are
+ * counted, and only their number leaves the reader (`withImplementations`). Unlike `getActions` this leaves
  * out effects, series, comments and the roadmap, which the list never reads: for the biggest org
  * that is most of the page's payload.
  *
