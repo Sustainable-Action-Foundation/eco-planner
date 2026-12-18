@@ -91,7 +91,7 @@ export async function readSourceGoals(iterationId: string): Promise<{ goals: Nat
       description: true,
       indicator_parameter: true,
       listing: true,
-      data_series: { select: { id: true, unit: true, values: { select: { timestamp: true, value: true } } } },
+      data_series: { select: { id: true, unit: true, values: { select: { timestamp: true, value: true }, orderBy: { timestamp: "asc" } } } },
     },
     orderBy: [{ indicator_parameter: "asc" }, { id: "asc" }],
   });

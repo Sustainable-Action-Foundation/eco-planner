@@ -8,6 +8,7 @@ import { RecipeDataTypes } from "../../src/functions/recipe/types/enums";
 import { RecipeError } from "../../src/functions/recipe/types/errors";
 import { isRecipe } from "../../src/functions/recipe/types/typeguards";
 import type { JSONValue } from "../../src/types";
+import { readPostgresLiteral } from "../lib/sql";
 
 /*
  * Stored recipes can carry a variable `type` from before a rename ("dataSeries",
@@ -228,24 +229,18 @@ test.describe("legacy type rewrite plan", () => {
     const lines = legacyTypePlanToSql(plan).trimEnd().split("\n");
 
     expect(lines[0]).toMatch(/^-- /);
-    expect(lines[1]).toBe("START TRANSACTION;");
+    expect(lines[1]).toBe("BEGIN;");
     expect(lines[lines.length - 1]).toBe("COMMIT;");
     const updates = lines.slice(2, -1);
     expect(updates).toHaveLength(2);
 
-    /** Reads a MariaDB string literal back the way the server does (default sql_mode) */
-    const unquote = (literal: string) => literal.slice(1, -1).replace(/''|\\(.)/g, (match, escaped: string | undefined) => {
-      if (match === "''") return "'";
-      return escaped === "n" ? "\n" : escaped === "r" ? "\r" : escaped ?? "";
-    });
-
     updates.forEach((update, index) => {
-      const parts = /^UPDATE `Recipes` SET `recipe` = ('.*') WHERE `id` = ('.*') AND `recipe` = ('.*');$/.exec(update);
+      const parts = /^UPDATE "Recipes" SET "recipe" = (E?'.*') WHERE "id" = ('.*') AND "recipe"::text = (E?'.*');$/.exec(update);
       expect(parts, update).not.toBeNull();
       const [, after, id, before] = parts ?? [];
-      expect(unquote(id)).toBe(rows[index].id);
-      expect(unquote(before)).toBe(rows[index].raw);
-      expect(unquote(after)).toBe(plan.rewrites[index].after);
+      expect(readPostgresLiteral(id)).toBe(rows[index].id);
+      expect(readPostgresLiteral(before)).toBe(rows[index].raw);
+      expect(readPostgresLiteral(after)).toBe(plan.rewrites[index].after);
     });
   });
 

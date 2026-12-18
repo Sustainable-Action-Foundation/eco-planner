@@ -9,8 +9,9 @@
  * Pure: takes the copies as they sit in the database (the wording there is the truth, not
  * the review file they once came from) and renders SQL (scripts/lib/planSql.ts) and a report.
  */
-import { raiseIf, sqlString, storedChecks } from "./planSql";
+import { raiseIf, sameIgnoringCase, storedChecks } from "./planSql";
 import type { PlanSql, StoredCount } from "./planSql";
+import { SQL_UTC_NOW, sqlNumber, sqlString } from "./sqlLiterals";
 import { stableId, workshopActionId } from "./workshopImport";
 
 /** Where the originals live, which is what decides who sees them. */
@@ -137,11 +138,10 @@ export function planWorkshopOriginals(input: OriginalsInput): OriginalsPlan {
 
 const list = (ids: string[]) => ids.length > 0 ? ids.map(sqlString).join(", ") : "NULL";
 const richText = (text: string) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
-const sqlInt = (value: number | null) => value === null ? "NULL" : String(value);
 
 /** `CASE c.id WHEN <copy> THEN <original> … END` over the given pairs. */
 function originOf(pairs: { copy: string, original: string }[]): string {
-  return `CASE c.\`id\` ${pairs.map(pair => `WHEN ${sqlString(pair.copy)} THEN ${sqlString(pair.original)}`).join(" ")} END`;
+  return `CASE c."id" ${pairs.map(pair => `WHEN ${sqlString(pair.copy)} THEN ${sqlString(pair.original)}`).join(" ")} END`;
 }
 
 function pairs(plan: OriginalsPlan): { existing: { copy: string, original: string }[], candidates: { copy: string, original: string }[] } {
@@ -157,17 +157,17 @@ function counts(plan: OriginalsPlan, present: boolean): StoredCount[] {
   const originalIds = list(plan.originals.map(original => original.id));
   const { existing, candidates } = pairs(plan);
   const stored: StoredCount[] = [
-    ["org", `SELECT COUNT(*) FROM \`Orgs\` WHERE \`id\` = ${sqlString(plan.orgId)}`, present ? 1 : 0],
-    ["roadmap", `SELECT COUNT(*) FROM \`Roadmaps\` r JOIN \`RoadmapIterations\` i ON i.\`roadmap_id\` = r.\`id\` JOIN \`AccessControls\` ac ON ac.\`id\` = r.\`access_control_id\` WHERE r.\`id\` = ${sqlString(plan.roadmapId)} AND i.\`id\` = ${sqlString(plan.iterationId)} AND ac.\`id\` = ${sqlString(plan.accessControlId)}`, present && inRoadmap ? 1 : 0],
-    ["originals", `SELECT COUNT(*) FROM \`Actions\` WHERE \`id\` IN (${originalIds})`, present ? plan.originals.length : 0],
-    ["original_fields", `SELECT COUNT(*) FROM \`ActionFields\` WHERE \`action_id\` IN (${originalIds})`, present ? plan.originals.reduce((sum, original) => sum + original.fields.length, 0) : 0],
-    ["copies_linked", `SELECT COUNT(*) FROM \`Actions\` c WHERE c.\`id\` IN (${list(existing.map(pair => pair.copy))}) AND c.\`origin_action_id\` = ${originOf(existing)}`, present ? existing.length : 0],
+    ["org", `SELECT COUNT(*) FROM "Orgs" WHERE "id" = ${sqlString(plan.orgId)}`, present ? 1 : 0],
+    ["roadmap", `SELECT COUNT(*) FROM "Roadmaps" r JOIN "RoadmapIterations" i ON i."roadmap_id" = r."id" JOIN "AccessControls" ac ON ac."id" = r."access_control_id" WHERE r."id" = ${sqlString(plan.roadmapId)} AND i."id" = ${sqlString(plan.iterationId)} AND ac."id" = ${sqlString(plan.accessControlId)}`, present && inRoadmap ? 1 : 0],
+    ["originals", `SELECT COUNT(*) FROM "Actions" WHERE "id" IN (${originalIds})`, present ? plan.originals.length : 0],
+    ["original_fields", `SELECT COUNT(*) FROM "ActionFields" WHERE "action_id" IN (${originalIds})`, present ? plan.originals.reduce((sum, original) => sum + original.fields.length, 0) : 0],
+    ["copies_linked", `SELECT COUNT(*) FROM "Actions" c WHERE c."id" IN (${list(existing.map(pair => pair.copy))}) AND c."origin_action_id" = ${originOf(existing)}`, present ? existing.length : 0],
   ];
   if (candidates.length > 0) {
     stored.push(present
       // Whichever of the further imports' actions exist point at their original; how many exist is not this plan's to say
-      ? ["further_copies_present_but_unlinked", `SELECT COUNT(*) FROM \`Actions\` c WHERE c.\`id\` IN (${list(candidates.map(pair => pair.copy))}) AND (c.\`origin_action_id\` IS NULL OR c.\`origin_action_id\` <> ${originOf(candidates)})`, 0]
-      : ["further_copies_still_linked", `SELECT COUNT(*) FROM \`Actions\` c WHERE c.\`id\` IN (${list(candidates.map(pair => pair.copy))}) AND c.\`origin_action_id\` IS NOT NULL`, 0]);
+      ? ["further_copies_present_but_unlinked", `SELECT COUNT(*) FROM "Actions" c WHERE c."id" IN (${list(candidates.map(pair => pair.copy))}) AND (c."origin_action_id" IS NULL OR c."origin_action_id" <> ${originOf(candidates)})`, 0]
+      : ["further_copies_still_linked", `SELECT COUNT(*) FROM "Actions" c WHERE c."id" IN (${list(candidates.map(pair => pair.copy))}) AND c."origin_action_id" IS NOT NULL`, 0]);
   }
   return stored;
 }
@@ -179,51 +179,53 @@ function counts(plan: OriginalsPlan, present: boolean): StoredCount[] {
  */
 export function originalsToSql(plan: OriginalsPlan): PlanSql {
   const { input } = plan;
-  const now = "UTC_TIMESTAMP(3)";
+  const now = SQL_UTC_NOW;
   const org = sqlString(plan.orgId);
   const { existing, candidates } = pairs(plan);
   const copyIds = list(existing.map(pair => pair.copy));
-  const copies = plan.originals.flatMap(original => original.copies.map(copy => ({ copy, original })));
+  const nameAsRead = new Map(input.copies.map(copy => [copy.id, copy.name]));
 
   const guards = [
     raiseIf(
-      `EXISTS (SELECT 1 FROM \`Orgs\` WHERE \`id\` = ${org}) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`id\` IN (${list(plan.originals.map(original => original.id))})) OR EXISTS (SELECT 1 FROM \`Roadmaps\` WHERE \`id\` = ${sqlString(plan.roadmapId)})`,
+      `EXISTS (SELECT 1 FROM "Orgs" WHERE "id" = ${org}) OR EXISTS (SELECT 1 FROM "Actions" WHERE "id" IN (${list(plan.originals.map(original => original.id))})) OR EXISTS (SELECT 1 FROM "Roadmaps" WHERE "id" = ${sqlString(plan.roadmapId)})`,
       "The plan is already applied; run the undo file first",
     ),
+    // In any case: the app takes an org name as taken whatever its case, and the unique index would not stop "viable cities"
     raiseIf(
-      `EXISTS (SELECT 1 FROM \`Orgs\` WHERE \`name\` = ${sqlString(input.org.name)}${input.org.domain ? ` OR \`domain\` = ${sqlString(input.org.domain)}` : ""})`,
+      `EXISTS (SELECT 1 FROM "Orgs" WHERE ${sameIgnoringCase('"name"', input.org.name)}${input.org.domain ? ` OR "domain" = ${sqlString(input.org.domain)}` : ""})`,
       `An org named ${input.org.name}${input.org.domain ? `, or one claiming ${input.org.domain},` : ""} already exists; nothing written`,
     ),
     raiseIf(
-      `(SELECT COUNT(*) FROM \`Actions\` c WHERE c.\`id\` IN (${copyIds}) AND c.\`origin_action_id\` IS NULL AND NOT EXISTS (SELECT 1 FROM \`Actions\` d WHERE d.\`origin_action_id\` = c.\`id\`)) <> ${existing.length}`,
+      `(SELECT COUNT(*) FROM "Actions" c WHERE c."id" IN (${copyIds}) AND c."origin_action_id" IS NULL AND NOT EXISTS (SELECT 1 FROM "Actions" d WHERE d."origin_action_id" = c."id")) <> ${existing.length}`,
       "An action that should become a copy is gone, already has an origin, or has copies of its own; nothing written",
     ),
-    // The originals are written from what the plan read: a copy edited since would be marked as drifted from the start
+    // The originals are written from what the plan read: a copy edited since would be marked as drifted from the start.
+    // Each copy against its own name as read, not its original's: a copy may differ from its original and still be unchanged
     raiseIf(
-      `(SELECT COUNT(*) FROM \`Actions\` c WHERE ${copies.map(({ copy, original }) => `(c.\`id\` = ${sqlString(copy.id)} AND c.\`name\` = ${sqlString(original.name)})`).join(" OR ")}) <> ${copies.filter(({ copy }) => !copy.differs).length}
-     OR (SELECT COUNT(*) FROM \`ActionFields\` WHERE \`action_id\` IN (${copyIds})) <> ${input.copies.filter(copy => existing.some(pair => pair.copy === copy.id)).reduce((sum, copy) => sum + copy.fields.length, 0)}`,
+      `(SELECT COUNT(*) FROM "Actions" c WHERE ${existing.map(pair => `(c."id" = ${sqlString(pair.copy)} AND c."name" = ${sqlString(nameAsRead.get(pair.copy) ?? null)})`).join(" OR ")}) <> ${existing.length}
+     OR (SELECT COUNT(*) FROM "ActionFields" WHERE "action_id" IN (${copyIds})) <> ${input.copies.filter(copy => existing.some(pair => pair.copy === copy.id)).reduce((sum, copy) => sum + copy.fields.length, 0)}`,
       "The actions' names or fields changed since this file was generated; generate it again",
     ),
   ];
 
   const statements: string[] = [
-    `INSERT INTO \`Orgs\` (\`id\`, \`name\`, \`domain\`, \`geo_area_code\`) VALUES (${org}, ${sqlString(input.org.name)}, ${sqlString(input.org.domain)}, NULL);`,
+    `INSERT INTO "Orgs" ("id", "name", "domain", "geo_area_code") VALUES (${org}, ${sqlString(input.org.name)}, ${sqlString(input.org.domain)}, NULL);`,
   ];
   if (input.placement === OriginalsPlacement.DraftRoadmap) {
     statements.push(
-      `INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(plan.accessControlId)}, ${now}, ${now}, ${org}, 'ORG');`,
-      `INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`hidden\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(plan.roadmapId)}, ${now}, ${now}, ${sqlString(input.roadmap.name)}, ${sqlString(richText(input.roadmap.description))}, 'OTHER', ${sqlString(input.roadmap.actor)}, NULL, 0, NULL, ${sqlString(plan.accessControlId)});`,
-      `INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`status\`, \`published_at\`) VALUES (${sqlString(plan.iterationId)}, ${now}, ${now}, NULL, ${sqlString(richText(input.roadmap.iterationDescription))}, ${sqlString(plan.roadmapId)}, 1, 'DRAFT', NULL);`,
+      `INSERT INTO "AccessControls" ("id", "created_at", "updated_at", "org_id", "sharing") VALUES (${sqlString(plan.accessControlId)}, ${now}, ${now}, ${org}, 'ORG');`,
+      `INSERT INTO "Roadmaps" ("id", "created_at", "updated_at", "name", "description", "type", "actor", "geo_area_code", "hidden", "author_id", "access_control_id") VALUES (${sqlString(plan.roadmapId)}, ${now}, ${now}, ${sqlString(input.roadmap.name)}, ${sqlString(richText(input.roadmap.description))}, 'OTHER', ${sqlString(input.roadmap.actor)}, NULL, FALSE, NULL, ${sqlString(plan.accessControlId)});`,
+      `INSERT INTO "RoadmapIterations" ("id", "created_at", "updated_at", "author_id", "description", "roadmap_id", "version", "status", "published_at") VALUES (${sqlString(plan.iterationId)}, ${now}, ${now}, NULL, ${sqlString(richText(input.roadmap.iterationDescription))}, ${sqlString(plan.roadmapId)}, 1, 'DRAFT', NULL);`,
     );
   }
   const iteration = input.placement === OriginalsPlacement.DraftRoadmap ? sqlString(plan.iterationId) : "NULL";
   for (const original of plan.originals) {
-    statements.push(`INSERT INTO \`Actions\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`name\`, \`indicator_parameter\`, \`start_year\`, \`end_year\`, \`roadmap_iteration_id\`, \`origin_action_id\`) VALUES (${sqlString(original.id)}, ${now}, ${now}, ${org}, ${sqlString(original.name)}, ${sqlString(original.indicator_parameter)}, ${sqlInt(original.start_year)}, ${sqlInt(original.end_year)}, ${iteration}, NULL);`);
-    if (original.fields.length > 0) statements.push(`INSERT INTO \`ActionFields\` (\`id\`, \`action_id\`, \`header\`, \`value\`, \`type\`, \`order\`) VALUES ${original.fields.map(field => `(${sqlString(field.id)}, ${sqlString(original.id)}, ${sqlString(field.header)}, ${sqlString(field.value)}, ${sqlString(field.type)}, ${field.order})`).join(", ")};`);
+    statements.push(`INSERT INTO "Actions" ("id", "created_at", "updated_at", "org_id", "name", "indicator_parameter", "start_year", "end_year", "roadmap_iteration_id", "origin_action_id") VALUES (${sqlString(original.id)}, ${now}, ${now}, ${org}, ${sqlString(original.name)}, ${sqlString(original.indicator_parameter)}, ${sqlNumber(original.start_year)}, ${sqlNumber(original.end_year)}, ${iteration}, NULL);`);
+    if (original.fields.length > 0) statements.push(`INSERT INTO "ActionFields" ("id", "action_id", "header", "value", "type", "order") VALUES ${original.fields.map(field => `(${sqlString(field.id)}, ${sqlString(original.id)}, ${sqlString(field.header)}, ${sqlString(field.value)}, ${sqlString(field.type)}, ${sqlNumber(field.order)})`).join(", ")};`);
   }
-  statements.push(`UPDATE \`Actions\` c SET c.\`origin_action_id\` = ${originOf(existing)} WHERE c.\`id\` IN (${copyIds}) AND c.\`origin_action_id\` IS NULL;`);
+  statements.push(`UPDATE "Actions" c SET "origin_action_id" = ${originOf(existing)} WHERE c."id" IN (${copyIds}) AND c."origin_action_id" IS NULL;`);
   // Actions of the further imports, where they exist and are free to link (no origin yet, no copies of their own)
-  if (candidates.length > 0) statements.push(`UPDATE \`Actions\` c LEFT JOIN \`Actions\` d ON d.\`origin_action_id\` = c.\`id\` SET c.\`origin_action_id\` = ${originOf(candidates)} WHERE c.\`id\` IN (${list(candidates.map(pair => pair.copy))}) AND c.\`origin_action_id\` IS NULL AND d.\`id\` IS NULL;`);
+  if (candidates.length > 0) statements.push(`UPDATE "Actions" c SET "origin_action_id" = ${originOf(candidates)} WHERE c."id" IN (${list(candidates.map(pair => pair.copy))}) AND c."origin_action_id" IS NULL AND NOT EXISTS (SELECT 1 FROM "Actions" d WHERE d."origin_action_id" = c."id");`);
 
   return { guards, statements, ...storedChecks(counts(plan, true)) };
 }
@@ -240,22 +242,22 @@ export function originalsToUndoSql(plan: OriginalsPlan): PlanSql {
   const known = list([...existing, ...candidates].map(pair => pair.copy));
   const guards = [
     raiseIf(
-      `EXISTS (SELECT 1 FROM \`OrgMemberships\` WHERE \`org_id\` = ${org}) OR EXISTS (SELECT 1 FROM \`Groups\` WHERE \`org_id\` = ${org}) OR EXISTS (SELECT 1 FROM \`AccessControls\` WHERE \`org_id\` = ${org} AND \`id\` <> ${sqlString(plan.accessControlId)}) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`org_id\` = ${org} AND \`id\` NOT IN (${originalIds})) OR EXISTS (SELECT 1 FROM \`DataSeries\` WHERE \`org_id\` = ${org}) OR EXISTS (SELECT 1 FROM \`Recipes\` WHERE \`org_id\` = ${org})`,
+      `EXISTS (SELECT 1 FROM "OrgMemberships" WHERE "org_id" = ${org}) OR EXISTS (SELECT 1 FROM "Groups" WHERE "org_id" = ${org}) OR EXISTS (SELECT 1 FROM "AccessControls" WHERE "org_id" = ${org} AND "id" <> ${sqlString(plan.accessControlId)}) OR EXISTS (SELECT 1 FROM "Actions" WHERE "org_id" = ${org} AND "id" NOT IN (${originalIds})) OR EXISTS (SELECT 1 FROM "DataSeries" WHERE "org_id" = ${org}) OR EXISTS (SELECT 1 FROM "Recipes" WHERE "org_id" = ${org})`,
       `${plan.input.org.name} has members or content the plan did not create; deleting the org would delete them. Remove it by hand`,
     ),
     raiseIf(
-      `EXISTS (SELECT 1 FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${sqlString(plan.iterationId)}) OR EXISTS (SELECT 1 FROM \`RoadmapIterations\` WHERE \`roadmap_id\` = ${sqlString(plan.roadmapId)} AND \`id\` <> ${sqlString(plan.iterationId)}) OR EXISTS (SELECT 1 FROM \`Effects\` WHERE \`action_id\` IN (${originalIds})) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`origin_action_id\` IN (${originalIds}) AND \`id\` NOT IN (${known}))`,
+      `EXISTS (SELECT 1 FROM "Goals" WHERE "roadmap_iteration_id" = ${sqlString(plan.iterationId)}) OR EXISTS (SELECT 1 FROM "RoadmapIterations" WHERE "roadmap_id" = ${sqlString(plan.roadmapId)} AND "id" <> ${sqlString(plan.iterationId)}) OR EXISTS (SELECT 1 FROM "Effects" WHERE "action_id" IN (${originalIds})) OR EXISTS (SELECT 1 FROM "Actions" WHERE "origin_action_id" IN (${originalIds}) AND "id" NOT IN (${known}))`,
       "The originals have effects, copies or a roadmap content the plan did not create; remove them by hand",
     ),
   ];
   const statements = [
-    `UPDATE \`Actions\` SET \`origin_action_id\` = NULL WHERE \`origin_action_id\` IN (${originalIds});`,
-    `DELETE FROM \`ActionFields\` WHERE \`action_id\` IN (${originalIds});`,
-    `DELETE FROM \`Actions\` WHERE \`id\` IN (${originalIds});`,
-    `DELETE FROM \`RoadmapIterations\` WHERE \`id\` = ${sqlString(plan.iterationId)};`,
-    `DELETE FROM \`Roadmaps\` WHERE \`id\` = ${sqlString(plan.roadmapId)};`,
-    `DELETE FROM \`AccessControls\` WHERE \`id\` = ${sqlString(plan.accessControlId)};`,
-    `DELETE FROM \`Orgs\` WHERE \`id\` = ${org};`,
+    `UPDATE "Actions" SET "origin_action_id" = NULL WHERE "origin_action_id" IN (${originalIds});`,
+    `DELETE FROM "ActionFields" WHERE "action_id" IN (${originalIds});`,
+    `DELETE FROM "Actions" WHERE "id" IN (${originalIds});`,
+    `DELETE FROM "RoadmapIterations" WHERE "id" = ${sqlString(plan.iterationId)};`,
+    `DELETE FROM "Roadmaps" WHERE "id" = ${sqlString(plan.roadmapId)};`,
+    `DELETE FROM "AccessControls" WHERE "id" = ${sqlString(plan.accessControlId)};`,
+    `DELETE FROM "Orgs" WHERE "id" = ${org};`,
   ];
   return { guards, statements, ...storedChecks(counts(plan, false)) };
 }

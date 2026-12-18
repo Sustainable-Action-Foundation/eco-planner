@@ -6,7 +6,7 @@ There are no passwords, verification steps or reset flows. A mailed link is the 
 - `POST /api/login-link` requests a link, `PATCH` redeems it (`src/app/api/login-link/route.ts`). The form is shared by `/login` and `/signup` (`src/components/form/forms/login.tsx`, `variant` prop).
 - The token is stored hashed (`LoginTokens.token_hash`, `src/lib/authToken.ts`), lives 15 minutes and travels in the URL fragment (`/login/link#t=...`), so it reaches neither server logs nor referrers. It is redeemed only by an explicit request from the interstitial page, so mail scanners that open links do not consume it.
 - The request answers with the same generic message for every address, and does its work in `after()`: neither the text nor the timing reveals whether an account exists. Throttled requests get the same answer.
-- One pending link per address. It is written with a single upsert on the unique `email`; a delete followed by an insert deadlocks when several addresses ask at once.
+- One pending link per address. It is written with a single upsert on the unique `email` (one `INSERT … ON CONFLICT` statement); a delete followed by an insert can collide when requests arrive at once.
 - There is no code in the mail. A code would only help cross-device logins; add one if users ask.
 - New accounts are enrolled by e-mail domain (`enrollmentFor` in `src/lib/enrollment.ts`).
 

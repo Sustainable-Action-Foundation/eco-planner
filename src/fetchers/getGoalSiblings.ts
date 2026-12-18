@@ -27,8 +27,9 @@ export async function getGoalSiblings(iterationId: string, indicatorParameter: s
  * Keyed on the parent path's prefixes (not the goal), so all siblings share one entry.
  *
  * The prefix narrowing runs in JS over a scalar-only pass instead of a SQL `LIKE`: indicator
- * parameters are backslash-separated, and backslash is MariaDB's LIKE escape character, which
- * Prisma's `startsWith` does not escape. Only the narrowed goals' values are loaded.
+ * parameters are backslash-separated, and backslash is the LIKE escape character, which
+ * Prisma's `startsWith` does not escape (see lib/prisma/textFilters.ts). Only the narrowed
+ * goals' values are loaded.
  * @param prefixes Indicator parameter prefixes to narrow by, null for no narrowing (top-level goals)
  * @param accessContext Requesting user's access context (null for anonymous visitors); part of the cache key.
  */

@@ -205,39 +205,40 @@ async function getCachedOrgActivity(orgId: string, accessContext: UserAccessCont
   return boundedFill("getCachedOrgActivity", async () => {
     const listedRoadmap: Prisma.RoadmapsWhereInput = { AND: [{ access_control: { org_id: orgId } }, listedRoadmapsWHERE(accessContext, HiddenRoadmaps.Exclude)] };
     const visibleIteration: Prisma.RoadmapIterationsWhereInput = { AND: [visibleRoadmapIterationsWHERE(accessContext), { roadmap: listedRoadmap }] };
-    const newest = { created_at: 'desc' } as const;
+    // Bulk-created rows share a timestamp: the id decides which of them make the cut, the same ones every time
+    const newest = () => [{ created_at: 'desc' as const }, { id: 'asc' as const }];
 
     const [roadmaps, versions, goals, actions, comments, likes] = await Promise.all([
       prisma.roadmaps.findMany({
         where: { AND: [listedRoadmap, { access_control: readableAccessControlWHERE(accessContext) }] },
         select: { id: true, name: true, created_at: true },
-        orderBy: newest,
+        orderBy: newest(),
         take: eventLimit,
       }),
       // A roadmap's first version comes with the roadmap itself
       prisma.roadmapIterations.findMany({
         where: { AND: [visibleIteration, { version: { gt: 1 } }] },
         select: { version: true, status: true, created_at: true, roadmap: { select: { id: true, name: true } } },
-        orderBy: newest,
+        orderBy: newest(),
         take: eventLimit,
       }),
       prisma.goals.findMany({
         where: { roadmap_iteration: visibleIteration, AND: [listedGoalsWHERE(accessContext)] },
         select: { id: true, name: true, indicator_parameter: true, created_at: true, roadmap_iteration: { select: { id: true, version: true, roadmap: { select: { id: true, name: true } } } } },
-        orderBy: newest,
+        orderBy: newest(),
         take: eventScan,
       }),
       // Same filter as the org's action list (getActionSummaries)
       prisma.actions.findMany({
         where: listedActionsWHERE(accessContext, orgId),
         select: { id: true, name: true, created_at: true },
-        orderBy: newest,
+        orderBy: newest(),
         take: eventLimit,
       }),
       prisma.comments.findMany({
         where: orgCommentsWHERE(orgId, accessContext),
         select: orgCommentTargetSelection,
-        orderBy: newest,
+        orderBy: newest(),
         take: eventLimit,
       }),
       prisma.goalLikes.findMany({
@@ -246,7 +247,7 @@ async function getCachedOrgActivity(orgId: string, accessContext: UserAccessCont
           goal: { roadmap_iteration: visibleRoadmapIterationsWHERE(accessContext), AND: [listedGoalsWHERE(accessContext)] },
         },
         select: { user_id: true, goal_id: true, created_at: true },
-        orderBy: newest,
+        orderBy: [{ created_at: 'desc' }, { goal_id: 'asc' }, { user_id: 'asc' }],
         take: eventScan,
       }),
     ]);

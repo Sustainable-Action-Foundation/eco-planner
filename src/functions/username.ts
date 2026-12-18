@@ -44,8 +44,9 @@ export function normalizeUsername(raw: string): string {
 
 /**
  * The case-folded key a username is looked up and kept unique by (`Users.username_lower`).
- * Keeping it as a column means login and signup don't depend on the database's
- * collation being case-insensitive, while the stored `username` keeps its display casing.
+ * The database compares text exactly, so a lookup by the display form would be case-sensitive;
+ * the key column makes lookups and uniqueness case-insensitive, while the stored `username`
+ * keeps its display casing.
  */
 export function usernameKey(raw: string): string {
   return normalizeUsername(raw).toLowerCase();

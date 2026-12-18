@@ -1,9 +1,11 @@
 import { expect, test } from "playwright/test";
 import { GoalLink, parseGoalCatalogue, parseGoalSelection, parseReview, planToReport, planToSql, planToUndoSql, planWorkshopImport, WorkshopSharing } from "../../scripts/lib/workshopImport";
 import type { CatalogueGoal, GoalCopies, PlanOptions, Workshop, WorkshopOrg } from "../../scripts/lib/workshopImport";
+import { SQL_UTC_NOW } from "../../scripts/lib/sqlLiterals";
 
 /*
- * The workshop import planner on a hand-made review file and goal export: which rows
+ * The workshop import planner on a hand-made review file and goal export (the export in
+ * PostgreSQL's COPY text format, as `COPY … TO STDOUT WITH (FORMAT text, HEADER)` writes it): which rows
  * become actions, where an effect is allowed to land, and that the plan is the same
  * every time (the SQL's "already applied" guard rests on stable ids).
  */
@@ -16,12 +18,12 @@ const review = String.fromCharCode(0xFEFF) + "Nr;Område;Åtgärd;Kommentar frå
   + "A-05;Energi;;;Utsläpp;;;ingen;;;;\r\n";
 
 const catalogue = "goal_id\tname\tindicator_parameter\tlisting\troadmap_id\troadmap_name\troadmap_type\tgeo_area_code\thidden\tversion\tstatus\n"
-  + "nat-sol\tNULL\tKey\\\\El\\\\Solkraft tak\tLISTED\tnational\tNationell\tNATIONAL\t00\t0\t1\tPUBLISHED\n"
-  + "nat-vatten\tNULL\tKey\\\\El\\\\Vattenkraft\tLISTED\tnational\tNationell\tNATIONAL\t00\t0\t1\tPUBLISHED\n"
-  + "own-sol-old\tNULL\tKey\\\\El\\\\Solkraft tak\tLISTED\town\tEgen\tMUNICIPAL\t2580\t0\t1\tPUBLISHED\n"
-  + "own-sol\tNULL\tKey\\\\El\\\\Solkraft tak\tLISTED\town\tEgen\tMUNICIPAL\t2580\t0\t2\tDRAFT\n"
-  + "own-vatten-a\tNULL\tKey\\\\El\\\\Vattenkraft\tLISTED\town\tEgen\tMUNICIPAL\t2580\t0\t2\tDRAFT\n"
-  + "own-vatten-b\tNULL\tKey\\\\El\\\\Vattenkraft\tLISTED\town\tEgen\tMUNICIPAL\t2580\t0\t2\tDRAFT\n";
+  + "nat-sol\t\\N\tKey\\\\El\\\\Solkraft tak\tLISTED\tnational\tNationell\tNATIONAL\t00\tf\t1\tPUBLISHED\n"
+  + "nat-vatten\t\\N\tKey\\\\El\\\\Vattenkraft\tLISTED\tnational\tNationell\tNATIONAL\t00\tf\t1\tPUBLISHED\n"
+  + "own-sol-old\t\\N\tKey\\\\El\\\\Solkraft tak\tLISTED\town\tEgen\tMUNICIPAL\t2580\tf\t1\tPUBLISHED\n"
+  + "own-sol\t\\N\tKey\\\\El\\\\Solkraft tak\tLISTED\town\tEgen\tMUNICIPAL\t2580\tf\t2\tDRAFT\n"
+  + "own-vatten-a\t\\N\tKey\\\\El\\\\Vattenkraft\tLISTED\town\tEgen\tMUNICIPAL\t2580\tf\t2\tDRAFT\n"
+  + "own-vatten-b\t\\N\tKey\\\\El\\\\Vattenkraft\tLISTED\town\tEgen\tMUNICIPAL\t2580\tf\t2\tDRAFT\n";
 
 const workshop: Workshop = { key: "test-workshop", tag: "WS Test", roadmapName: org => `WS (${org.actor})`, roadmapDescription: "Beskrivning", iterationDescription: "Utkast" };
 const withGoals: WorkshopOrg = { key: "a", id: "org-a", name: "A", actor: "A", geoAreaCode: "2580", editorGroup: "a.se", goalRoadmapIds: ["own"] };
@@ -36,6 +38,21 @@ test("the review file is read with its quotes, id lists and the include column",
   expect(rows[1].goalIds).toEqual(["nat-sol", "nat-vatten"]);
   expect(rows.map(row => row.include)).toEqual([true, true, true, false, true]);
   expect(parseGoalCatalogue(catalogue)[0]).toMatchObject({ name: null, indicatorParameter: "Key\\El\\Solkraft tak", version: 1, hidden: false });
+});
+
+test("the goal export is read as COPY writes it, and an export in another format is refused", () => {
+  const header = "goal_id\tname\tindicator_parameter\troadmap_id\troadmap_name\tversion\tstatus\thidden\n";
+  // A name that is NULL, one that is the text "NULL", and one holding a tab, a line break and a backslash, as COPY escapes them
+  const goals = parseGoalCatalogue(header
+    + "a\t\\N\tKey\\\\A\tr\tR\t1\tDRAFT\tt\r\n"
+    + "b\tNULL\tKey\\\\B\tr\tR\t2\tPUBLISHED\tf\n"
+    + "c\ttab\\there\\nnew \\\\ line\tKey\\\\C\tr\tR\t2\tPUBLISHED\tf\n");
+  expect(goals.map(goal => goal.name)).toEqual([null, "NULL", "tab\there\nnew \\ line"]);
+  expect(goals.map(goal => goal.hidden)).toEqual([true, false, false]);
+  expect(goals.map(goal => goal.status)).toEqual(["DRAFT", "PUBLISHED", "PUBLISHED"]);
+  // Another client's export (0 and 1 for booleans) would read as "nothing is hidden": refused instead
+  expect(() => parseGoalCatalogue(header + "a\tNULL\tKey\\\\A\tr\tR\t1\tDRAFT\t1\n")).toThrow(/not PostgreSQL COPY output/);
+  expect(() => parseGoalCatalogue("goal_id\tname\n")).toThrow(/indicator_parameter/);
 });
 
 test("columns are found by header: Martin's layout with Ta med first and the element columns reads the same", () => {
@@ -104,10 +121,14 @@ test("the plan is stable, guarded against a second run, and the undo names the s
   const sql = planToSql(planned);
   const undo = planToUndoSql(planned);
   expect(sql.guards.some(guard => guard.includes("already applied"))).toBe(true);
-  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO `Actions`"))).toHaveLength(6);
-  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO `Effects`")).every(statement => statement.endsWith("NULL);"))).toBe(true);
+  // Every guard is a block that raises, the org's name compared whatever its case, the group's grant typed
+  expect(sql.guards.every(guard => guard.startsWith("DO $guard$\nBEGIN\n  IF ") && guard.endsWith("\n  END IF;\nEND\n$guard$;"))).toBe(true);
+  expect(sql.guards.some(guard => guard.includes(`"id" = 'org-a' AND lower("name") = lower('A')) <> 1`))).toBe(true);
+  expect(sql.statements.find(statement => statement.startsWith("INSERT INTO \"AccessGrants\""))).toContain(`'RW'::"AccessLevel" FROM "Groups"`);
+  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO \"Actions\""))).toHaveLength(6);
+  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO \"Effects\"")).every(statement => statement.endsWith("NULL);"))).toBe(true);
   expect(sql.statements.filter(statement => statement.includes("'DRAFT'"))).toHaveLength(2);
-  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO `AccessGrants`"))).toHaveLength(1);
+  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO \"AccessGrants\""))).toHaveLength(1);
   for (const orgPlan of planned.orgs) {
     for (const id of [orgPlan.roadmapId, orgPlan.iterationId, orgPlan.accessControlId, ...orgPlan.actions.map(action => action.id)]) {
       expect(undo.statements.some(statement => statement.startsWith("DELETE") && statement.includes(id))).toBe(true);
@@ -148,31 +169,39 @@ test("goal copies are stored between the version and the effects, and undone wit
   const copies: GoalCopies = new Map([["b", { goalIds: ["copy-sol"], guards: ["GUARD"], statements: ["INSERT GOAL COPY;"], stored: [["b_goals", "SELECT 1", 1]], undo: ["DELETE GOAL COPY;"] }]]);
   const sql = planToSql(planned, copies);
   const at = (start: string) => sql.statements.findIndex(statement => statement.startsWith(start));
-  expect(at("INSERT INTO `RoadmapIterations`")).toBeLessThan(at("INSERT GOAL COPY"));
-  expect(at("INSERT GOAL COPY")).toBeLessThan(at("INSERT INTO `Effects`"));
+  expect(at("INSERT INTO \"RoadmapIterations\"")).toBeLessThan(at("INSERT GOAL COPY"));
+  expect(at("INSERT GOAL COPY")).toBeLessThan(at("INSERT INTO \"Effects\""));
   expect(sql.guards).toContain("GUARD");
   // A goal the transaction itself creates is not asked for before it starts
   expect(sql.guards.some(guard => guard.includes("copy-sol"))).toBe(false);
   expect(sql.verify).toContain("b_goals");
   // The roadmap and its version are attributed to the org's author, who must exist
-  expect(sql.statements[at("INSERT INTO `Roadmaps`")]).toContain("'user-1'");
-  expect(sql.guards.some(guard => guard.includes("`Users`") && guard.includes("user-1"))).toBe(true);
+  expect(sql.statements[at("INSERT INTO \"Roadmaps\"")]).toContain("'user-1'");
+  expect(sql.guards.some(guard => guard.includes('"Users"') && guard.includes("user-1"))).toBe(true);
 
   const undo = planToUndoSql(planned, copies);
   const undoAt = (start: string) => undo.statements.findIndex(statement => statement.startsWith(start));
-  expect(undoAt("DELETE FROM `Effects`")).toBeLessThan(undoAt("DELETE GOAL COPY"));
-  expect(undoAt("DELETE GOAL COPY")).toBeLessThan(undoAt("DELETE FROM `RoadmapIterations`"));
+  expect(undoAt("DELETE FROM \"Effects\"")).toBeLessThan(undoAt("DELETE GOAL COPY"));
+  expect(undoAt("DELETE GOAL COPY")).toBeLessThan(undoAt("DELETE FROM \"RoadmapIterations\""));
   // The copies are the import's own; any other goal in the version stops the undo
-  expect(undo.guards[0]).toContain("NOT IN ('copy-sol')");
+  expect(undo.guards[0]).toContain(`"id" NOT IN ('copy-sol')`);
+  // Without copies every goal in the version stops it: NOT IN over an empty list must not become "no goal at all"
+  const plain = planToUndoSql(planned).guards[0];
+  expect(plain).toContain(`EXISTS (SELECT 1 FROM "Goals" WHERE "roadmap_iteration_id" = '${planned.orgs[0].iterationId}' AND TRUE)`);
+  expect(plain).not.toContain("NOT IN (NULL)");
   expect(undo.verify).toContain("b_goals");
 });
 
 test("a version is a draft shared with the org unless asked for published and public", () => {
-  const iteration = (options: Partial<PlanOptions>) => planToSql(plan(options)).statements.filter(statement => statement.startsWith("INSERT INTO `RoadmapIterations`"));
-  const control = (options: Partial<PlanOptions>) => planToSql(plan(options)).statements.filter(statement => statement.startsWith("INSERT INTO `AccessControls`"));
+  const iteration = (options: Partial<PlanOptions>) => planToSql(plan(options)).statements.filter(statement => statement.startsWith("INSERT INTO \"RoadmapIterations\""));
+  const control = (options: Partial<PlanOptions>) => planToSql(plan(options)).statements.filter(statement => statement.startsWith("INSERT INTO \"AccessControls\""));
   expect(iteration({}).every(statement => statement.endsWith("1, 'DRAFT', NULL);"))).toBe(true);
   expect(control({}).every(statement => statement.endsWith("'ORG');"))).toBe(true);
-  expect(iteration({ published: true }).every(statement => statement.endsWith("1, 'PUBLISHED', UTC_TIMESTAMP(3));"))).toBe(true);
+  expect(iteration({ published: true }).every(statement => statement.endsWith(`1, 'PUBLISHED', ${SQL_UTC_NOW});`))).toBe(true);
+  // A boolean column takes no 0 or 1
+  const roadmap = (options: Partial<PlanOptions>) => planToSql(plan(options)).statements.filter(statement => statement.startsWith("INSERT INTO \"Roadmaps\""));
+  expect(roadmap({}).every(statement => statement.includes("'2580', FALSE, NULL, ") || statement.includes("'2582', FALSE, NULL, "))).toBe(true);
+  expect(roadmap({ hidden: true }).every(statement => statement.includes(", TRUE, NULL, "))).toBe(true);
   expect(control({ published: true, sharing: WorkshopSharing.Public }).every(statement => statement.endsWith("'PUBLIC');"))).toBe(true);
   // The report says who sees what, since a public, published roadmap shows everything at once
   expect(planToReport(plan({}), [])).toContain("skapas som utkast");
@@ -198,13 +227,15 @@ test("a row can name an origin outside the import, linked only where that action
 
   const sql = planToSql(planned);
   // Inserted without an origin (it may not exist yet), then linked by a join that matches nothing when it does not
-  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO `Actions`")).every(statement => statement.endsWith("NULL);"))).toBe(true);
-  const link = sql.statements.filter(statement => statement.startsWith("UPDATE `Actions`"));
+  expect(sql.statements.filter(statement => statement.startsWith("INSERT INTO \"Actions\"")).every(statement => statement.endsWith("NULL);"))).toBe(true);
+  const link = sql.statements.filter(statement => statement.startsWith("UPDATE \"Actions\""));
   expect(link).toHaveLength(1);
   expect(link[0]).toContain(`WHEN '${copy.id}' THEN 'origin-1'`);
   expect(link[0]).not.toContain(own.id);
   // One level only: an action that is itself a copy is not taken as origin
-  expect(link[0]).toContain("o.`origin_action_id` IS NULL");
+  expect(link[0]).toContain('o."origin_action_id" IS NULL');
+  // PostgreSQL's form of an update over a join: the other table in FROM, the target's column unqualified
+  expect(link[0].startsWith('UPDATE "Actions" c SET "origin_action_id" = o."id" FROM "Actions" o WHERE o."id" = CASE c."id" WHEN ')).toBe(true);
   expect(sql.statements.indexOf(link[0])).toBeGreaterThan(sql.statements.findIndex(statement => statement.includes(own.id)));
   expect(sql.check).toContain("WHEN");
   expect(sql.verify).toContain("b_origins_present_but_unlinked");

@@ -10,6 +10,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { SQL_BEGIN, SQL_COMMIT, SQL_UTC_NOW, sqlNumber, sqlString } from "./sqlLiterals";
 
 export type MunicipalityConfig = {
   /** GeoAreas code the per-responsible orgs are linked to (e.g. "0380") */
@@ -150,30 +151,22 @@ export function planActionOrigins(
   return plan;
 }
 
-function sqlString(value: string | null): string {
-  if (value === null) return "NULL";
-  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}'`;
-}
-
-function sqlNumber(value: number | null): string {
-  return value === null ? "NULL" : String(value);
-}
-
 /** One transaction that creates the umbrella orgs and originals and links the copies. Idempotent on the links. */
 export function originPlanToSql(plan: OriginPlan): string {
-  const lines: string[] = ["START TRANSACTION;"];
+  const lines: string[] = [SQL_BEGIN];
   for (const org of plan.orgsToCreate) {
-    lines.push(`INSERT INTO \`Orgs\` (\`id\`, \`name\`, \`domain\`, \`geo_area_code\`) VALUES (${sqlString(org.id)}, ${sqlString(org.name)}, NULL, ${sqlString(org.geo_area_code)});`);
+    lines.push(`INSERT INTO "Orgs" ("id", "name", "domain", "geo_area_code") VALUES (${sqlString(org.id)}, ${sqlString(org.name)}, NULL, ${sqlString(org.geo_area_code)});`);
   }
   for (const original of plan.originals) {
-    lines.push(`INSERT INTO \`Actions\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`name\`, \`indicator_parameter\`, \`start_year\`, \`end_year\`, \`roadmap_iteration_id\`, \`parent_action_id\`, \`author_id\`, \`origin_action_id\`) VALUES (${sqlString(original.id)}, NOW(3), NOW(3), ${sqlString(original.orgId)}, ${sqlString(original.name)}, ${sqlString(original.indicator_parameter)}, ${sqlNumber(original.start_year)}, ${sqlNumber(original.end_year)}, NULL, NULL, ${sqlString(original.author_id)}, NULL);`);
+    lines.push(`INSERT INTO "Actions" ("id", "created_at", "updated_at", "org_id", "name", "indicator_parameter", "start_year", "end_year", "roadmap_iteration_id", "parent_action_id", "author_id", "origin_action_id") VALUES (${sqlString(original.id)}, ${SQL_UTC_NOW}, ${SQL_UTC_NOW}, ${sqlString(original.orgId)}, ${sqlString(original.name)}, ${sqlString(original.indicator_parameter)}, ${sqlNumber(original.start_year)}, ${sqlNumber(original.end_year)}, NULL, NULL, ${sqlString(original.author_id)}, NULL);`);
     for (const field of original.fields) {
-      lines.push(`INSERT INTO \`ActionFields\` (\`id\`, \`action_id\`, \`header\`, \`value\`, \`type\`, \`order\`) VALUES (${sqlString(randomUUID())}, ${sqlString(original.id)}, ${sqlString(field.header)}, ${sqlString(field.value)}, ${sqlString(field.type)}, ${field.order});`);
+      // "order" is a reserved word and "type" is an enum column (the literal is cast on assignment)
+      lines.push(`INSERT INTO "ActionFields" ("id", "action_id", "header", "value", "type", "order") VALUES (${sqlString(randomUUID())}, ${sqlString(original.id)}, ${sqlString(field.header)}, ${sqlString(field.value)}, ${sqlString(field.type)}, ${sqlNumber(field.order)});`);
     }
     const memberIds = original.members.map(member => sqlString(member.id)).join(", ");
-    lines.push(`UPDATE \`Actions\` SET \`origin_action_id\` = ${sqlString(original.id)} WHERE \`id\` IN (${memberIds}) AND \`origin_action_id\` IS NULL;`);
+    lines.push(`UPDATE "Actions" SET "origin_action_id" = ${sqlString(original.id)} WHERE "id" IN (${memberIds}) AND "origin_action_id" IS NULL;`);
   }
-  lines.push("COMMIT;");
+  lines.push(SQL_COMMIT);
   return lines.join("\n") + "\n";
 }
 

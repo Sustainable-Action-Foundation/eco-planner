@@ -1,6 +1,6 @@
 import "server-only";
 import "dotenv/config";
-import { makeMariaDBAdapter } from "@/lib/prisma/mariadb-adapter";
+import { makePostgresAdapter } from "@/lib/prisma/postgres-adapter";
 import { recordQuery } from "@/lib/prisma/dbStats";
 import { PrismaClient } from "../../../prisma/generated/client";
 
@@ -14,7 +14,7 @@ const initPrisma = () => {
   if (!DATABASE_URL) throw new Error("DATABASE_URL is not defined");
 
   const client = new PrismaClient({
-    ...makeMariaDBAdapter(DATABASE_URL),
+    ...makePostgresAdapter(DATABASE_URL),
     // Query events feed the always-on counters in dbStats.ts (and SAF_DB_TRACE summaries)
     log: [{ emit: "event", level: "query" }],
   });

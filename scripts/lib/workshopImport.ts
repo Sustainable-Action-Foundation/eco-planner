@@ -12,8 +12,9 @@
  * - an action hangs on a goal through an Effect, which may lack a data series
  */
 import { createHash } from "node:crypto";
-import { raiseIf, sqlString, storedChecks } from "./planSql";
+import { notIn, raiseIf, sameIgnoringCase, storedChecks } from "./planSql";
 import type { PlanSql, StoredCount } from "./planSql";
+import { SQL_UTC_NOW, sqlBoolean, sqlNumber, sqlString } from "./sqlLiterals";
 
 /** How a reviewed goal id becomes an Effect. */
 export const GoalLink = {
@@ -196,9 +197,16 @@ export function parseGoalSelection(text: string): string[] {
   return ids;
 }
 
-/** The goal export: tab separated with a header row, as the mariadb client writes it in batch mode (NULL, escaped backslashes). */
+/**
+ * The goal export: PostgreSQL's COPY text format with a header row, as
+ * `COPY (<query>) TO STDOUT WITH (FORMAT text, HEADER)` writes it (the query is in the
+ * header of scripts/prisma/import-workshop-actions.ts). Tab separated, `\N` for NULL,
+ * backslash escapes, `t` and `f` for booleans.
+ */
 export function parseGoalCatalogue(text: string): CatalogueGoal[] {
-  const unescape = (value: string) => value.replace(/\\([\\tn0])/g, (_, char: string) => char === "t" ? "\t" : char === "n" ? "\n" : char === "0" ? "\0" : "\\");
+  const escapes: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+  const unescape = (value: string) => value.replace(/\\(.)/g, (_, char: string) => escapes[char] ?? char);
+  // A tab or a line break inside a value is written as an escape, so every raw one is a separator
   const [header, ...lines] = stripBom(text).split(/\r?\n/).filter(Boolean).map(line => line.split("\t"));
   const column = (name: string) => {
     const index = header.indexOf(name);
@@ -206,16 +214,20 @@ export function parseGoalCatalogue(text: string): CatalogueGoal[] {
     return index;
   };
   const at = { id: column("goal_id"), name: column("name"), indicator: column("indicator_parameter"), roadmapId: column("roadmap_id"), roadmapName: column("roadmap_name"), version: column("version"), status: column("status"), hidden: column("hidden") };
-  return lines.map(cells => ({
-    id: cells[at.id],
-    name: cells[at.name] === "NULL" ? null : unescape(cells[at.name]),
-    indicatorParameter: unescape(cells[at.indicator]),
-    roadmapId: cells[at.roadmapId],
-    roadmapName: unescape(cells[at.roadmapName]),
-    version: Number(cells[at.version]),
-    status: cells[at.status],
-    hidden: cells[at.hidden] === "1",
-  }));
+  return lines.map((cells, index) => {
+    // An export in another format (another client, another database) must not read as "no goal is hidden"
+    if (cells[at.hidden] !== "t" && cells[at.hidden] !== "f") throw new Error(`The goal export's row ${index + 1} has "${cells[at.hidden]}" as hidden, not t or f: it is not PostgreSQL COPY output`);
+    return {
+      id: cells[at.id],
+      name: cells[at.name] === "\\N" ? null : unescape(cells[at.name]),
+      indicatorParameter: unescape(cells[at.indicator]),
+      roadmapId: cells[at.roadmapId],
+      roadmapName: unescape(cells[at.roadmapName]),
+      version: Number(cells[at.version]),
+      status: cells[at.status],
+      hidden: cells[at.hidden] === "t",
+    };
+  });
 }
 
 /** A stable UUID (version 5 layout) for a name inside the workshop's namespace. */
@@ -398,18 +410,18 @@ function counts(plan: WorkshopPlan, present: boolean): StoredCount[] {
     const actionIds = list(orgPlan.actions.map(action => action.id));
     const key = orgPlan.org.key;
     return [
-      [`${key}_roadmaps`, `SELECT COUNT(*) FROM \`Roadmaps\` r JOIN \`RoadmapIterations\` i ON i.\`roadmap_id\` = r.\`id\` JOIN \`AccessControls\` ac ON ac.\`id\` = r.\`access_control_id\` WHERE r.\`id\` = ${sqlString(orgPlan.roadmapId)} AND i.\`id\` = ${sqlString(orgPlan.iterationId)} AND ac.\`org_id\` = ${sqlString(orgPlan.org.id)}`, present ? 1 : 0],
-      [`${key}_grants`, `SELECT COUNT(*) FROM \`AccessGrants\` WHERE \`access_control_id\` = ${sqlString(orgPlan.accessControlId)}`, present && orgPlan.org.editorGroup ? 1 : 0],
-      [`${key}_actions`, `SELECT COUNT(*) FROM \`Actions\` WHERE \`id\` IN (${actionIds})`, present ? orgPlan.actions.length : 0],
-      [`${key}_fields`, `SELECT COUNT(*) FROM \`ActionFields\` WHERE \`action_id\` IN (${actionIds})`, present ? orgPlan.actions.reduce((sum, action) => sum + action.fields.length, 0) : 0],
-      [`${key}_effects`, `SELECT COUNT(*) FROM \`Effects\` WHERE \`action_id\` IN (${actionIds})`, present ? orgPlan.actions.reduce((sum, action) => sum + action.effects.length, 0) : 0],
+      [`${key}_roadmaps`, `SELECT COUNT(*) FROM "Roadmaps" r JOIN "RoadmapIterations" i ON i."roadmap_id" = r."id" JOIN "AccessControls" ac ON ac."id" = r."access_control_id" WHERE r."id" = ${sqlString(orgPlan.roadmapId)} AND i."id" = ${sqlString(orgPlan.iterationId)} AND ac."org_id" = ${sqlString(orgPlan.org.id)}`, present ? 1 : 0],
+      [`${key}_grants`, `SELECT COUNT(*) FROM "AccessGrants" WHERE "access_control_id" = ${sqlString(orgPlan.accessControlId)}`, present && orgPlan.org.editorGroup ? 1 : 0],
+      [`${key}_actions`, `SELECT COUNT(*) FROM "Actions" WHERE "id" IN (${actionIds})`, present ? orgPlan.actions.length : 0],
+      [`${key}_fields`, `SELECT COUNT(*) FROM "ActionFields" WHERE "action_id" IN (${actionIds})`, present ? orgPlan.actions.reduce((sum, action) => sum + action.fields.length, 0) : 0],
+      [`${key}_effects`, `SELECT COUNT(*) FROM "Effects" WHERE "action_id" IN (${actionIds})`, present ? orgPlan.actions.reduce((sum, action) => sum + action.effects.length, 0) : 0],
     ];
   });
 }
 
 /** `CASE c.id WHEN <action> THEN <origin> … END` over the actions that name an origin outside the plan. */
 function externalOriginOf(actions: PlannedAction[]): string {
-  return `CASE c.\`id\` ${actions.map(action => `WHEN ${sqlString(action.id)} THEN ${sqlString(action.externalOriginId)}`).join(" ")} END`;
+  return `CASE c."id" ${actions.map(action => `WHEN ${sqlString(action.id)} THEN ${sqlString(action.externalOriginId)}`).join(" ")} END`;
 }
 
 /**
@@ -433,39 +445,40 @@ export function planToSql(plan: WorkshopPlan, copies: GoalCopies = new Map()): P
   const guards: string[] = [];
   const statements: string[] = [];
   const originChecks: StoredCount[] = [];
-  const now = "UTC_TIMESTAMP(3)";
+  const now = SQL_UTC_NOW;
   for (const orgPlan of plan.orgs) {
     const { org } = orgPlan;
     const actionIds = list(orgPlan.actions.map(action => action.id));
     // Goals the same transaction creates cannot be asked for beforehand
     const goalIds = [...new Set(orgPlan.actions.flatMap(action => action.effects.filter(goal => !goal.planned).map(goal => goal.id)))];
     const author = sqlString(org.authorId ?? null);
-    if (org.authorId) guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Users\` WHERE \`id\` = ${author}) <> 1`, `The author of ${org.name}'s roadmap was not found`));
+    if (org.authorId) guards.push(raiseIf(`(SELECT COUNT(*) FROM "Users" WHERE "id" = ${author}) <> 1`, `The author of ${org.name}'s roadmap was not found`));
     guards.push(...copies.get(org.key)?.guards ?? []);
-    guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Orgs\` WHERE \`id\` = ${sqlString(org.id)} AND \`name\` = ${sqlString(org.name)}) <> 1`, `The org ${org.name} was not found under the expected id`));
+    // The name is there to tell that the id is the org meant, which a change of case does not put in doubt
+    guards.push(raiseIf(`(SELECT COUNT(*) FROM "Orgs" WHERE "id" = ${sqlString(org.id)} AND ${sameIgnoringCase('"name"', org.name)}) <> 1`, `The org ${org.name} was not found under the expected id`));
     guards.push(raiseIf(
-      `EXISTS (SELECT 1 FROM \`Roadmaps\` WHERE \`id\` = ${sqlString(orgPlan.roadmapId)}) OR EXISTS (SELECT 1 FROM \`AccessControls\` WHERE \`id\` = ${sqlString(orgPlan.accessControlId)}) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`id\` IN (${actionIds}))`,
+      `EXISTS (SELECT 1 FROM "Roadmaps" WHERE "id" = ${sqlString(orgPlan.roadmapId)}) OR EXISTS (SELECT 1 FROM "AccessControls" WHERE "id" = ${sqlString(orgPlan.accessControlId)}) OR EXISTS (SELECT 1 FROM "Actions" WHERE "id" IN (${actionIds}))`,
       `The plan is already applied for ${org.name}; run the undo file first`,
     ));
-    if (org.editorGroup) guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Groups\` WHERE \`org_id\` = ${sqlString(org.id)} AND \`name\` = ${sqlString(org.editorGroup)}) <> 1`, `The group ${org.editorGroup} was not found in ${org.name}`));
-    if (goalIds.length > 0) guards.push(raiseIf(`(SELECT COUNT(*) FROM \`Goals\` WHERE \`id\` IN (${list(goalIds)})) <> ${goalIds.length}`, `A goal the plan links ${org.name}'s actions to is missing`));
+    if (org.editorGroup) guards.push(raiseIf(`(SELECT COUNT(*) FROM "Groups" WHERE "org_id" = ${sqlString(org.id)} AND "name" = ${sqlString(org.editorGroup)}) <> 1`, `The group ${org.editorGroup} was not found in ${org.name}`));
+    if (goalIds.length > 0) guards.push(raiseIf(`(SELECT COUNT(*) FROM "Goals" WHERE "id" IN (${list(goalIds)})) <> ${goalIds.length}`, `A goal the plan links ${org.name}'s actions to is missing`));
 
-    statements.push(`INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(orgPlan.accessControlId)}, ${now}, ${now}, ${sqlString(org.id)}, ${sqlString(plan.options.sharing ?? WorkshopSharing.Org)});`);
-    if (org.editorGroup) statements.push(`INSERT INTO \`AccessGrants\` (\`access_control_id\`, \`group_id\`, \`org_id\`, \`access_level\`) SELECT ${sqlString(orgPlan.accessControlId)}, \`id\`, \`org_id\`, 'RW' FROM \`Groups\` WHERE \`org_id\` = ${sqlString(org.id)} AND \`name\` = ${sqlString(org.editorGroup)};`);
-    statements.push(`INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`hidden\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(orgPlan.roadmapId)}, ${now}, ${now}, ${sqlString(orgPlan.roadmapName)}, ${sqlString(richText(plan.workshop.roadmapDescription))}, 'MUNICIPAL', ${sqlString(org.actor)}, ${sqlString(org.geoAreaCode)}, ${plan.options.hidden ? 1 : 0}, ${author}, ${sqlString(orgPlan.accessControlId)});`);
-    statements.push(`INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`status\`, \`published_at\`) VALUES (${sqlString(orgPlan.iterationId)}, ${now}, ${now}, ${author}, ${sqlString(richText(plan.workshop.iterationDescription))}, ${sqlString(orgPlan.roadmapId)}, 1, ${plan.options.published ? `'PUBLISHED', ${now}` : "'DRAFT', NULL"});`);
+    statements.push(`INSERT INTO "AccessControls" ("id", "created_at", "updated_at", "org_id", "sharing") VALUES (${sqlString(orgPlan.accessControlId)}, ${now}, ${now}, ${sqlString(org.id)}, ${sqlString(plan.options.sharing ?? WorkshopSharing.Org)});`);
+    if (org.editorGroup) statements.push(`INSERT INTO "AccessGrants" ("access_control_id", "group_id", "org_id", "access_level") SELECT ${sqlString(orgPlan.accessControlId)}, "id", "org_id", 'RW'::"AccessLevel" FROM "Groups" WHERE "org_id" = ${sqlString(org.id)} AND "name" = ${sqlString(org.editorGroup)};`);
+    statements.push(`INSERT INTO "Roadmaps" ("id", "created_at", "updated_at", "name", "description", "type", "actor", "geo_area_code", "hidden", "author_id", "access_control_id") VALUES (${sqlString(orgPlan.roadmapId)}, ${now}, ${now}, ${sqlString(orgPlan.roadmapName)}, ${sqlString(richText(plan.workshop.roadmapDescription))}, 'MUNICIPAL', ${sqlString(org.actor)}, ${sqlString(org.geoAreaCode)}, ${sqlBoolean(plan.options.hidden)}, ${author}, ${sqlString(orgPlan.accessControlId)});`);
+    statements.push(`INSERT INTO "RoadmapIterations" ("id", "created_at", "updated_at", "author_id", "description", "roadmap_id", "version", "status", "published_at") VALUES (${sqlString(orgPlan.iterationId)}, ${now}, ${now}, ${author}, ${sqlString(richText(plan.workshop.iterationDescription))}, ${sqlString(orgPlan.roadmapId)}, 1, ${plan.options.published ? `'PUBLISHED', ${now}` : "'DRAFT', NULL"});`);
     statements.push(...copies.get(org.key)?.statements ?? []);
     for (const action of orgPlan.actions) {
-      statements.push(`INSERT INTO \`Actions\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`name\`, \`indicator_parameter\`, \`roadmap_iteration_id\`, \`origin_action_id\`) VALUES (${sqlString(action.id)}, ${now}, ${now}, ${sqlString(org.id)}, ${sqlString(action.name)}, ${sqlString(action.indicatorParameter)}, ${sqlString(orgPlan.iterationId)}, ${sqlString(action.originActionId)});`);
-      statements.push(`INSERT INTO \`ActionFields\` (\`id\`, \`action_id\`, \`header\`, \`value\`, \`type\`, \`order\`) VALUES ${action.fields.map(field => `(${sqlString(field.id)}, ${sqlString(action.id)}, ${sqlString(field.header)}, ${sqlString(field.value)}, ${sqlString(field.type)}, ${field.order})`).join(", ")};`);
+      statements.push(`INSERT INTO "Actions" ("id", "created_at", "updated_at", "org_id", "name", "indicator_parameter", "roadmap_iteration_id", "origin_action_id") VALUES (${sqlString(action.id)}, ${now}, ${now}, ${sqlString(org.id)}, ${sqlString(action.name)}, ${sqlString(action.indicatorParameter)}, ${sqlString(orgPlan.iterationId)}, ${sqlString(action.originActionId)});`);
+      statements.push(`INSERT INTO "ActionFields" ("id", "action_id", "header", "value", "type", "order") VALUES ${action.fields.map(field => `(${sqlString(field.id)}, ${sqlString(action.id)}, ${sqlString(field.header)}, ${sqlString(field.value)}, ${sqlString(field.type)}, ${sqlNumber(field.order)})`).join(", ")};`);
       // An effect without a data series: the link alone, numbers are added in the app
-      for (const goal of action.effects) statements.push(`INSERT INTO \`Effects\` (\`created_at\`, \`updated_at\`, \`impact_type\`, \`action_id\`, \`goal_id\`, \`data_series_id\`) VALUES (${now}, ${now}, 'ABSOLUTE', ${sqlString(action.id)}, ${sqlString(goal.id)}, NULL);`);
+      for (const goal of action.effects) statements.push(`INSERT INTO "Effects" ("created_at", "updated_at", "impact_type", "action_id", "goal_id", "data_series_id") VALUES (${now}, ${now}, 'ABSOLUTE', ${sqlString(action.id)}, ${sqlString(goal.id)}, NULL);`);
     }
     // Origins outside the plan: linked where the original is there (and is no copy itself, origins being one level deep), left alone where it is not
     const external = orgPlan.actions.filter(action => action.externalOriginId);
     if (external.length > 0) {
-      statements.push(`UPDATE \`Actions\` c JOIN \`Actions\` o ON o.\`id\` = ${externalOriginOf(external)} SET c.\`origin_action_id\` = o.\`id\` WHERE c.\`id\` IN (${list(external.map(action => action.id))}) AND o.\`origin_action_id\` IS NULL;`);
-      originChecks.push([`${org.key}_origins_present_but_unlinked`, `SELECT COUNT(*) FROM \`Actions\` c JOIN \`Actions\` o ON o.\`id\` = ${externalOriginOf(external)} WHERE c.\`id\` IN (${list(external.map(action => action.id))}) AND o.\`origin_action_id\` IS NULL AND (c.\`origin_action_id\` IS NULL OR c.\`origin_action_id\` <> o.\`id\`)`, 0]);
+      statements.push(`UPDATE "Actions" c SET "origin_action_id" = o."id" FROM "Actions" o WHERE o."id" = ${externalOriginOf(external)} AND c."id" IN (${list(external.map(action => action.id))}) AND o."origin_action_id" IS NULL;`);
+      originChecks.push([`${org.key}_origins_present_but_unlinked`, `SELECT COUNT(*) FROM "Actions" c JOIN "Actions" o ON o."id" = ${externalOriginOf(external)} WHERE c."id" IN (${list(external.map(action => action.id))}) AND o."origin_action_id" IS NULL AND (c."origin_action_id" IS NULL OR c."origin_action_id" <> o."id")`, 0]);
     }
   }
   return { guards, statements, ...storedChecks([...counts(plan, true), ...originChecks, ...[...copies.values()].flatMap(copy => copy.stored)]) };
@@ -480,27 +493,29 @@ export function planToUndoSql(plan: WorkshopPlan, copies: GoalCopies = new Map()
   const guards: string[] = [];
   const statements: string[] = [];
   for (const orgPlan of plan.orgs) {
-    const actionIds = list(orgPlan.actions.map(action => action.id));
+    const actions = orgPlan.actions.map(action => action.id);
+    const actionIds = list(actions);
     const iteration = sqlString(orgPlan.iterationId);
-    const copiedGoals = list(copies.get(orgPlan.org.key)?.goalIds ?? []);
+    // An import without goal copies has none to except: every goal in the version is then someone else's
+    const copied = copies.get(orgPlan.org.key)?.goalIds ?? [];
     guards.push(raiseIf(
-      `EXISTS (SELECT 1 FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${iteration} AND \`id\` NOT IN (${copiedGoals})) OR EXISTS (SELECT 1 FROM \`Effects\` WHERE \`goal_id\` IN (${copiedGoals}) AND \`action_id\` NOT IN (${actionIds})) OR EXISTS (SELECT 1 FROM \`Actions\` WHERE \`roadmap_iteration_id\` = ${iteration} AND \`id\` NOT IN (${actionIds})) OR EXISTS (SELECT 1 FROM \`RoadmapIterations\` WHERE \`roadmap_id\` = ${sqlString(orgPlan.roadmapId)} AND \`id\` <> ${iteration}) OR EXISTS (SELECT 1 FROM \`Effects\` WHERE \`action_id\` IN (${actionIds}) AND \`data_series_id\` IS NOT NULL)`,
+      `EXISTS (SELECT 1 FROM "Goals" WHERE "roadmap_iteration_id" = ${iteration} AND ${notIn('"id"', copied)}) OR EXISTS (SELECT 1 FROM "Effects" WHERE "goal_id" IN (${list(copied)}) AND ${notIn('"action_id"', actions)}) OR EXISTS (SELECT 1 FROM "Actions" WHERE "roadmap_iteration_id" = ${iteration} AND ${notIn('"id"', actions)}) OR EXISTS (SELECT 1 FROM "RoadmapIterations" WHERE "roadmap_id" = ${sqlString(orgPlan.roadmapId)} AND "id" <> ${iteration}) OR EXISTS (SELECT 1 FROM "Effects" WHERE "action_id" IN (${actionIds}) AND "data_series_id" IS NOT NULL)`,
       `${orgPlan.roadmapName} holds content the import did not create; remove it by hand`,
     ));
   }
   // Copies before their origins, whichever order the orgs were created in
   for (const orgPlan of [...plan.orgs].reverse()) {
     const actionIds = list(orgPlan.actions.map(action => action.id));
-    statements.push(`DELETE FROM \`Effects\` WHERE \`action_id\` IN (${actionIds});`);
-    statements.push(`DELETE FROM \`ActionFields\` WHERE \`action_id\` IN (${actionIds});`);
-    statements.push(`DELETE FROM \`Actions\` WHERE \`id\` IN (${actionIds});`);
+    statements.push(`DELETE FROM "Effects" WHERE "action_id" IN (${actionIds});`);
+    statements.push(`DELETE FROM "ActionFields" WHERE "action_id" IN (${actionIds});`);
+    statements.push(`DELETE FROM "Actions" WHERE "id" IN (${actionIds});`);
     statements.push(...copies.get(orgPlan.org.key)?.undo ?? []);
-    statements.push(`DELETE FROM \`RoadmapIterations\` WHERE \`id\` = ${sqlString(orgPlan.iterationId)};`);
-    statements.push(`DELETE FROM \`Roadmaps\` WHERE \`id\` = ${sqlString(orgPlan.roadmapId)};`);
-    statements.push(`DELETE FROM \`AccessGrants\` WHERE \`access_control_id\` = ${sqlString(orgPlan.accessControlId)};`);
-    statements.push(`DELETE FROM \`AccessControls\` WHERE \`id\` = ${sqlString(orgPlan.accessControlId)};`);
+    statements.push(`DELETE FROM "RoadmapIterations" WHERE "id" = ${sqlString(orgPlan.iterationId)};`);
+    statements.push(`DELETE FROM "Roadmaps" WHERE "id" = ${sqlString(orgPlan.roadmapId)};`);
+    statements.push(`DELETE FROM "AccessGrants" WHERE "access_control_id" = ${sqlString(orgPlan.accessControlId)};`);
+    statements.push(`DELETE FROM "AccessControls" WHERE "id" = ${sqlString(orgPlan.accessControlId)};`);
   }
-  const goalsLeft = plan.orgs.filter(orgPlan => copies.has(orgPlan.org.key)).map((orgPlan): StoredCount => [`${orgPlan.org.key}_goals`, `SELECT COUNT(*) FROM \`Goals\` WHERE \`id\` IN (${list(copies.get(orgPlan.org.key)!.goalIds)})`, 0]);
+  const goalsLeft = plan.orgs.filter(orgPlan => copies.has(orgPlan.org.key)).map((orgPlan): StoredCount => [`${orgPlan.org.key}_goals`, `SELECT COUNT(*) FROM "Goals" WHERE "id" IN (${list(copies.get(orgPlan.org.key)!.goalIds)})`, 0]);
   return { guards, statements, ...storedChecks([...counts(plan, false), ...goalsLeft]) };
 }
 

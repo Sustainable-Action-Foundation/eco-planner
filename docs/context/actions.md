@@ -44,6 +44,7 @@ A workshop's reviewed action list becomes one roadmap per org, planned from file
 - A draft shared with the org by default. `--published --sharing public` shows the roadmap, its goals, actions, effects and tags to anyone at once, so it is a decision, not a default.
 - Ids derive from the workshop, the org and the row's number. That is what lets another plan point at an action before it exists: a row's "Ursprung-id" is linked only if that action is there when the SQL runs.
 - `scripts/prisma/plan-workshop-originals.ts` (planner in `scripts/lib/workshopOriginals.ts`) gives a workshop's per-org sets originals owned by an org of their own and links the existing actions to them. Where the originals live decides who sees them: in a draft roadmap only its editors do, and a copy then shows neighbours only to those who can see them; without a roadmap they are public at once.
+- Both scripts write a plan, its undo and a report; the two SQL files are applied with psql as described under [bulk writes](schema-and-migrations.md#bulk-writes). The import's goal export is PostgreSQL `COPY … TO STDOUT WITH (FORMAT text, HEADER)` output; the query is in the script's header, and an export in another format is refused.
 - A viewer who sees some copies but not the original gets the neighbours section worded as if the action they are on were the original ("1 organisation har en kopia …"). Known, not fixed.
 
 ## Direction, not yet in code
