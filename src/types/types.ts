@@ -123,7 +123,7 @@ export type Action = Prisma.ActionsGetPayload<{
  * become a number (`withImplementations`).
  */
 type WithImplementations<T> = Omit<T, "derived_actions"> & {
-  /** For an original: how many orgs hold a copy the viewer may see (`implementationCount`) */
+  /** For an original: how many orgs hold a copy, seen by the viewer or not (`implementationCount`) */
   implementations: number,
 };
 

@@ -14,6 +14,8 @@
     "neighbours_copy_description": "Den här åtgärden är en kopia. Originalet finns hos {{origin}}. Här listas originalet och andra organisationers kopior av samma åtgärd.",
     "neighbours_origin_description_one": "{{count}} organisation har en kopia av den här åtgärden.",
     "neighbours_origin_description_other": "{{count}} organisationer har kopior av den här åtgärden.",
+    "hidden_neighbours_one": "{{count}} organisation med en kopia som du inte har tillgång till visas inte här.",
+    "hidden_neighbours_other": "{{count}} organisationer med kopior som du inte har tillgång till visas inte här.",
     "neighbours_self_differs": "Den här kopian skiljer sig från originalet.",
     "neighbour_origin_badge": "Original",
     "neighbour_differs": "Skiljer sig",

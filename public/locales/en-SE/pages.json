@@ -14,6 +14,8 @@
     "neighbours_copy_description": "This action is a copy. The original belongs to {{origin}}. The original and other organizations' copies of the same action are listed here.",
     "neighbours_origin_description_one": "{{count}} organization has a copy of this action.",
     "neighbours_origin_description_other": "{{count}} organizations have copies of this action.",
+    "hidden_neighbours_one": "{{count}} organization with a copy you do not have access to is not shown here.",
+    "hidden_neighbours_other": "{{count}} organizations with copies you do not have access to are not shown here.",
     "neighbours_self_differs": "This copy differs from the original.",
     "neighbour_origin_badge": "Original",
     "neighbour_differs": "Differs",

@@ -215,6 +215,43 @@ test.describe("Action lifecycle", () => {
     });
   });
 
+  test("Origin with a copy the visitor may not see: counted in the list, not shown on the page", async ({ browser, page, admin, sandbox }) => {
+    test.slow();
+    const originName = `Open origin ${sandbox.label}`;
+    // In the shared action database, so that a visitor can open it; its copy is in the org-shared sandbox
+    const originId = await createAction(admin, undefined, { orgId: sandbox.orgId, name: originName });
+    const copyName = `Members' copy ${sandbox.label}`;
+    await createAction(admin, sandbox.iterationId, { name: copyName, originActionId: originId });
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    try {
+      const visitor = await context.newPage();
+      // The list counts the hidden copy and links to the original's neighbours section
+      const rows = visitor.getByTestId("action-row").filter({ visible: true });
+      await visitor.goto(`/actions?search=${encodeURIComponent(sandbox.label)}`);
+      await reloadUntil(visitor, () => expect(rows.getByTestId("action-implementations")).toBeVisible({ timeout: 10_000 }), 60_000);
+      await expect(rows).toHaveCount(1);
+      await rows.getByTestId("action-implementations").click();
+      await visitor.waitForURL(new RegExp(`/action/${originId}#neighbours$`));
+
+      // The section says how many orgs it leaves out, and lists nothing
+      const neighbours = visitor.getByTestId("action-neighbours").filter({ visible: true });
+      await expect(neighbours.getByTestId("action-hidden-neighbours")).toContainText("action.hidden_neighbours", { timeout: 20_000 });
+      await expect(neighbours.getByTestId("action-neighbours-description")).toHaveAttribute("data-count", "1");
+      await expect(neighbours.getByTestId("action-neighbour-list")).toHaveCount(0);
+      await expect(neighbours).not.toContainText(copyName);
+
+      // The admin sees the copy listed, and nothing is said to be left out
+      await page.goto(`/action/${originId}`);
+      const ownNeighbours = page.getByTestId("action-neighbours").filter({ visible: true });
+      await expect(ownNeighbours.getByRole("link", { name: copyName })).toBeVisible({ timeout: 20_000 });
+      await expect(ownNeighbours.getByTestId("action-hidden-neighbours")).toHaveCount(0);
+    }
+    finally {
+      await context.close();
+      await deleteAction(admin, originId);
+    }
+  });
+
   test("Goal page separates own actions from foreign effects; the effect can be edited", async ({ page, admin, sandbox }) => {
     test.slow();
     const iteration2 = await createIteration(admin, sandbox.roadmapId);

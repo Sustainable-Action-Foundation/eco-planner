@@ -4,39 +4,55 @@ import { actionContentDiffers } from "@/functions/fields";
 import { iterationPath } from "@/functions/versionSlug";
 import serveTea from "@/lib/i18nServer";
 import type { Action } from "@/types";
-import { IconArrowNarrowRight, IconGitBranch } from "@tabler/icons-react";
+import { IconArrowNarrowRight, IconEyeOff, IconGitBranch } from "@tabler/icons-react";
 import Link from "next/link";
 
 /**
  * Lists the other actions sharing this action's origin: the original (typically the
  * municipality's catalogue entry) and the other orgs' copies of it. Copies that have
  * drifted from the original are marked, which is the seed of the future sync offer.
- * Renders nothing for actions without neighbours. The action lists link here (`#neighbours`)
+ * Renders nothing for an action without neighbours or copies. The action lists link here (`#neighbours`)
  * from an original's number of implementations.
+ *
+ * On an original the number is the lists' one: every org with a copy, including copies the
+ * viewer may not see. Those are not listed; how many orgs that leaves out is said, and nothing
+ * else about them is known here. A copy's page lists what the viewer may see and counts only that.
  */
 export default async function ActionNeighbours({ action }: { action: Action }) {
-  const [t, neighbours] = await Promise.all([
+  const [t, { neighbours, implementations }] = await Promise.all([
     serveTea("pages"),
     getActionNeighbours(action),
   ]);
-  if (neighbours.length === 0) return null;
+  if (neighbours.length === 0 && !implementations) return null;
 
   const rootId = action.origin_action_id ?? action.id;
   const origin = neighbours.find(neighbour => neighbour.id === rootId);
   // Drift is measured against the origin: for a copy, its own drift; for the origin, each copy's
   const selfDiffers = origin ? actionContentDiffers(action, origin) : false;
+  // Counted like the lists count an original's implementations: the orgs, not the copies
+  const listedOrgs = implementationCount(neighbours.map(neighbour => neighbour.org.id));
+  // On an original, every org with a copy; on a copy whose original is hidden, those it lists
+  const count = implementations ?? listedOrgs;
+  // The orgs whose copies are all hidden from the viewer (only on an original's page)
+  const hiddenOrgs = implementations === null ? 0 : Math.max(0, implementations - listedOrgs);
 
   return (
     <section id="neighbours" className="margin-block-300" data-testid="action-neighbours">
       <h2 className="margin-block-100 padding-bottom-50" style={{ borderBottom: '1px solid var(--gray)' }}>{t("pages:action.neighbours_label")}</h2>
-      <p className="margin-block-50" style={{ color: 'gray' }}>
+      {/* data-count: the number the sentence states, for the tests (which read keys, not prose) */}
+      <p className="margin-block-50" style={{ color: 'gray' }} data-testid="action-neighbours-description" data-count={origin ? undefined : count}>
         {origin
           ? t("pages:action.neighbours_copy_description", { origin: origin.org.name })
-          // Counted like the lists count an original's implementations: the orgs, not the copies
-          : t("pages:action.neighbours_origin_description", { count: implementationCount(neighbours.map(neighbour => neighbour.org.id)) })}
+          : t("pages:action.neighbours_origin_description", { count })}
         {selfDiffers ? ` ${t("pages:action.neighbours_self_differs")}` : null}
       </p>
-      <ul className="padding-0 margin-0" style={{ listStyle: 'none' }}>
+      {hiddenOrgs > 0 ?
+        <p className="margin-block-50 flex align-items-center gap-50" style={{ color: 'gray' }} data-testid="action-hidden-neighbours" data-count={hiddenOrgs}>
+          <IconEyeOff aria-hidden="true" width={20} height={20} style={{ minWidth: '20px' }} />
+          {t("pages:action.hidden_neighbours", { count: hiddenOrgs })}
+        </p>
+        : null}
+      {neighbours.length > 0 ? <ul className="padding-0 margin-0" style={{ listStyle: 'none' }} data-testid="action-neighbour-list">
         {neighbours.map(neighbour => {
           const isOrigin = neighbour.id === rootId;
           // Copies are compared to the origin; when viewing the origin every copy is compared to this action
@@ -75,7 +91,7 @@ export default async function ActionNeighbours({ action }: { action: Action }) {
             </li>
           );
         })}
-      </ul>
+      </ul> : null}
     </section>
   );
 }
