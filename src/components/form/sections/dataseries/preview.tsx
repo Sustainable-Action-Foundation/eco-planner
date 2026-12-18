@@ -1,6 +1,6 @@
 "use client";
 
-import TabListSimple from "@/components/generic/tablist/tabListSimple";
+import TabList from "@/components/generic/tablist/tabList";
 import type { DateValuesWithUnit } from "@/types";
 import styles from "../../forms.module.css";
 import { GoalGraph } from "@/components/graph/graphs/goal/main";
@@ -56,26 +56,26 @@ function PreviewTable({
   const { t } = useTranslation(["components"]);
 
   return (
-    <TabListSimple>
+    <TabList compact={true}>
       {main ? [
-        <TabListSimple.Tab className={`${styles["preview-table-tab"]} margin-right-25`} key="main-tab">{t("components:preview.goal")}</TabListSimple.Tab>,
-        <TabListSimple.TabPanel className="height-100" style={{minHeight: '0'}} key="main-panel">
+        <TabList.Tab key="main-tab">{t("components:preview.goal")}</TabList.Tab>,
+        <TabList.TabPanel className="height-100" style={{minHeight: '0'}} key="main-panel">
           <SeriesTable series={main} />
-        </TabListSimple.TabPanel>,
+        </TabList.TabPanel>,
       ] : null}
       {baseline ? [
-        <TabListSimple.Tab className={`${styles["preview-table-tab"]} margin-right-25`} key="baseline-tab">{t("components:preview.baseline")}</TabListSimple.Tab>,
-        <TabListSimple.TabPanel className="height-100" style={{minHeight: '0'}} key="baseline-panel">
+        <TabList.Tab key="baseline-tab">{t("components:preview.baseline")}</TabList.Tab>,
+        <TabList.TabPanel className="height-100" style={{minHeight: '0'}} key="baseline-panel">
           <SeriesTable series={baseline} />
-        </TabListSimple.TabPanel>,
+        </TabList.TabPanel>,
       ] : null}
       {historical ? [
-        <TabListSimple.Tab className={`${styles["preview-table-tab"]}`} key="historical-tab">{t("components:preview.historical")}</TabListSimple.Tab>,
-        <TabListSimple.TabPanel className="height-100" style={{minHeight: '0'}} key="historical-panel">
+        <TabList.Tab key="historical-tab">{t("components:preview.historical")}</TabList.Tab>,
+        <TabList.TabPanel className="height-100" style={{minHeight: '0'}} key="historical-panel">
           <SeriesTable series={historical} />
-        </TabListSimple.TabPanel>,
+        </TabList.TabPanel>,
       ] : null}
-    </TabListSimple>
+    </TabList>
   );
 }
 

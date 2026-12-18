@@ -181,18 +181,6 @@
 }
 
 /* Historical data */
-.preview-table-tab {
-  transform: scale(1);
-  background-color: transparent;
-  margin-block: .25rem;
-  line-height: 1;
-}
-
-.preview-table-tab[aria-selected="true"] {
-  background-color: #99d3ff80;
-  text-shadow: 0 0 black;
-}
-
 .preview-table {
   width: 100%;
   height: 100%;

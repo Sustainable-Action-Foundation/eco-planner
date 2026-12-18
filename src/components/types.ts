@@ -119,12 +119,17 @@ export type TabElement = GenericElement & {
   children?: React.ReactNode
 }
 
+// `tabIndex`, `selected`, `controls`, `onClick`, `hidden` and `labelledBy` are filled in by the TabList
 export type TabProps = TabElement & {
   tabIndex?: 0 | -1,
   selected?: boolean,
+  /** Id of the panel the tab shows */
+  controls?: string,
   onClick?: () => void
 }
 
 export type TabPanelProps = TabElement & {
-  hidden?: boolean
+  hidden?: boolean,
+  /** Id of the tab that shows the panel */
+  labelledBy?: string
 }

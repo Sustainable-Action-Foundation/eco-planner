@@ -1,4 +1,5 @@
 import "server-only";
+import { TabBadge } from "@/components/generic/tablist/linkTabs";
 import { getOrgManagement } from "@/fetchers";
 import { getLikedGoals, getLikeScopes } from "@/fetchers/getGoalLikes";
 import { getAreaOrgs, getOrgActivity, getOrgComments, getOrgCounts, OrgEventKind } from "@/fetchers/getOrgOverview";
@@ -361,5 +362,6 @@ export async function TabCount({ orgId, tab }: { orgId: string, tab: OrgTab }) {
   let count: number | null = null;
   if (tab === OrgTab.Liked) count = (await getLikedGoals(orgId, LikeScope.Org)).length;
   if (tab === OrgTab.Members) count = (await getOrgPeople(orgId)).memberCount;
-  return count === null ? null : <> ({count})</>;
+  // The space keeps the name and the number apart where the badge is not seen (the tab's accessible name)
+  return count === null ? null : <>{" "}<TabBadge>{count}</TabBadge></>;
 }

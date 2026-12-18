@@ -8,55 +8,43 @@ export function RecipeEditor() {
 
   return (
     <>
-      <TabList
-        defaultIndex={0}
-        menuItems={<VariableCreator />}
-      >
-        <div
-          data-tabname={t("components:recipe_editor.recipe")}
-          style={{
-            resize: 'vertical',
-            overflow: 'auto',
-            border: '1px solid var(--gray)',
-            borderRadius: '0 .25rem 0 0',
-          }}
-        >
-          <EquationEditor />
-        </div>
-        <div
-          data-tabname={t("components:recipe_editor.variables")}
-          className="purewhite padding-25 flex flex-direction-column"
-          style={{ border: '1px solid var(--gray)', borderRadius: '.25rem .25rem 0 0', minHeight: '225px', resize: 'vertical', overflow: 'auto', backgroundColor: 'white' }}
-        >
-          <VariablesEditor />
-        </div>
+      <TabList compact={true} flush={true} actions={<VariableCreator />}>
+        <TabList.Tab style={{ textTransform: 'capitalize' }}>{t("components:recipe_editor.recipe")}</TabList.Tab>
+        <TabList.Tab style={{ textTransform: 'capitalize' }}>{t("components:recipe_editor.variables")}</TabList.Tab>
+
+        {/* The status box below continues the panel, hence no rounding at the bottom */}
+        <TabList.TabPanel style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}>
+          <div style={{ resize: 'vertical', overflow: 'auto', borderRadius: 'inherit' }}>
+            <EquationEditor />
+          </div>
+        </TabList.TabPanel>
+        <TabList.TabPanel style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}>
+          <div
+            className="padding-25 flex flex-direction-column"
+            style={{ minHeight: '225px', resize: 'vertical', overflow: 'auto', borderRadius: 'inherit' }}
+          >
+            <VariablesEditor />
+          </div>
+        </TabList.TabPanel>
       </TabList>
 
       <div
         className="padding-50"
-        style={{ backgroundColor: 'var(--gray-95)', border: '1px solid var(--gray)', borderTop: '0', borderRadius: '0 0 .25rem .25rem' }}
+        style={{ backgroundColor: 'var(--gray-95)', border: '1px solid var(--gray-80)', borderTop: '0', borderRadius: '0 0 .5rem .5rem' }}
       >
         <TextStatus />
 
-        <TabList
-          defaultIndex={0}
-          styling="simple"
-          props={{
-            className: "margin-top-200",
-          }}
-        >
-          <div
-            data-tabname={t("components:recipe_editor.data_series")}
-            className="padding-top-50 margin-bottom-100"
-          >
+        <TabList compact={true} props={{ className: "margin-top-100" }}>
+          <TabList.Tab style={{ textTransform: 'capitalize' }}>{t("components:recipe_editor.data_series")}</TabList.Tab>
+          <TabList.Tab style={{ textTransform: 'capitalize' }}>{t("components:recipe_editor.graph")}</TabList.Tab>
+
+          {/* The outputs bring their own side padding */}
+          <TabList.TabPanel style={{ paddingInline: 0 }}>
             <OutputDataSeries />
-          </div>
-          <div
-            data-tabname={t("components:recipe_editor.graph")}
-            className="padding-top-50 margin-bottom-100"
-          >
+          </TabList.TabPanel>
+          <TabList.TabPanel style={{ paddingInline: 0 }}>
             <OutputGraph />
-          </div>
+          </TabList.TabPanel>
         </TabList>
       </div>
 
