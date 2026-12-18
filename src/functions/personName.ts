@@ -1,6 +1,6 @@
 // No `server-only` marker: pure and shared by server and client components.
 
-/** Longest first or last name accepted (the columns are VARCHAR(191)) */
+/** Longest first or last name accepted (the columns themselves have no limit) */
 export const nameMaxLength = 100;
 
 /**

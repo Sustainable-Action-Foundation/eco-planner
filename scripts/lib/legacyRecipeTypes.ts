@@ -10,8 +10,9 @@
 import { Recipe } from "@/functions/recipe/recipe";
 import { withCurrentVariableTypes } from "@/functions/recipe/legacyTypes";
 import type { JSONValue } from "@/types";
+import { SQL_BEGIN, SQL_COMMIT, sqlString } from "./sqlLiterals";
 
-/** One row of `Recipes`, the recipe as the column's text (`CAST(recipe AS CHAR)`) */
+/** One row of `Recipes`, the recipe as the column's text (`recipe::text`) */
 export type StoredRecipe = { id: string; raw: string };
 
 export const StoredShape = {
@@ -119,10 +120,6 @@ export function planLegacyTypeRewrites(rows: StoredRecipe[]): LegacyTypePlan {
   return plan;
 }
 
-function sqlString(value: string): string {
-  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}'`;
-}
-
 /**
  * One transaction that rewrites every planned row. Each update is guarded on the text the plan was
  * made from, so a recipe saved in the meantime is left alone and running the file twice changes nothing.
@@ -130,12 +127,13 @@ function sqlString(value: string): string {
 export function legacyTypePlanToSql(plan: LegacyTypePlan): string {
   const lines: string[] = [
     `-- Rewrites legacy variable types in ${plan.rewrites.length} recipes (of ${plan.scanned} scanned).`,
-    "START TRANSACTION;",
+    SQL_BEGIN,
   ];
   for (const rewrite of plan.rewrites) {
-    lines.push(`UPDATE \`Recipes\` SET \`recipe\` = ${sqlString(rewrite.after)} WHERE \`id\` = ${sqlString(rewrite.id)} AND \`recipe\` = ${sqlString(rewrite.before)};`);
+    // `json` has no equality operator: the guard compares the column's text, which is what the plan was made from
+    lines.push(`UPDATE "Recipes" SET "recipe" = ${sqlString(rewrite.after)} WHERE "id" = ${sqlString(rewrite.id)} AND "recipe"::text = ${sqlString(rewrite.before)};`);
   }
-  lines.push("COMMIT;");
+  lines.push(SQL_COMMIT);
   return lines.join("\n") + "\n";
 }
 

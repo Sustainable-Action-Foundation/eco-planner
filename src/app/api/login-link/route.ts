@@ -110,8 +110,8 @@ export async function POST(request: NextRequest) {
       }
 
       // One pending link per address; a new request replaces the old one. A single upsert
-      // on the unique address: the delete-then-insert transaction this used to be deadlocked
-      // when several addresses asked at once (InnoDB gap locks from the deletes)
+      // on the unique address (one INSERT ... ON CONFLICT statement), not a delete-then-insert
+      // transaction, so simultaneous requests cannot deadlock or collide
       await prisma.loginTokens.upsert({
         where: { email },
         create: { token_hash: hash, email, expires_at: expiresAt, remember, redirect },

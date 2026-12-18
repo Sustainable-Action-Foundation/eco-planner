@@ -4,6 +4,7 @@ import { readJsonObject } from "@/functions/readJson";
 import { managesOrg } from "@/lib/accessChecker";
 import serveTea from "@/lib/i18nServer";
 import { prisma } from "@/lib/prisma";
+import { equalsIgnoringCase } from "@/lib/prisma/textFilters";
 import { Prisma } from "@PRISMA-NAMESPACE-ONLY";
 import { getSession } from "@/lib/session";
 import { revalidateTag } from "next/cache";
@@ -11,8 +12,9 @@ import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 
 // Org management: org managers (and super admins) rename their org, place
-// it in a geo area, write its public profile and set the focus of its process. Org names are unique, and the DB constraint is the source
-// of truth for collisions (no racy pre-check). Cached payloads carry org names
+// it in a geo area, write its public profile and set the focus of its process. Org names are unique: the DB constraint is the source
+// of truth for exact collisions, and since it compares exactly, a name that differs only in case is refused by a check before the write
+// (a race between two such renames can slip past it; the constraint cannot). Cached payloads carry org names
 // and areas (see getUserOrgs), so a change revalidates the 'org' tag.
 
 /**
@@ -83,6 +85,13 @@ export async function PUT(request: NextRequest) {
   if (geoAreaCode && !await prisma.geoAreas.findUnique({ where: { code: geoAreaCode }, select: { code: true } })) {
     return Response.json({ message: t('api:org.unknown_area') },
       { status: 400 },
+    );
+  }
+
+  // The unique index compares exactly; a name that differs only in case from another org's is taken too
+  if (name && await prisma.orgs.findFirst({ where: { name: equalsIgnoringCase(name), id: { not: org.id } }, select: { id: true } })) {
+    return Response.json({ message: t('api:org.name_taken') },
+      { status: 409 },
     );
   }
 

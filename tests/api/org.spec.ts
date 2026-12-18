@@ -92,6 +92,22 @@ test.describe.serial(`mutations of ${org.name}`, () => {
       expect(await orgIdByName(actors.manager, org.name), "unchanged").toBe(orgId);
     });
 
+    // The database compares text exactly; that two names differ only in case is the route's own check
+    test("a name another org holds counts as taken in any case; the org's own name can change case", async ({ actors }) => {
+      await expectStatus(actors.manager, "put", "/api/org", { orgId, name: "KIRUNA Kommun" }, 409, "manager, another org's name in another case");
+      expect(await orgIdByName(actors.manager, org.name), "unchanged").toBe(orgId);
+
+      const shouted = org.name.toUpperCase();
+      try {
+        await putJson(actors.manager, "/api/org", { orgId, name: shouted });
+        await eventually(async () => expect(await orgIdByName(actors.manager, shouted)).toBe(orgId));
+      }
+      finally {
+        await putJson(actors.manager, "/api/org", { orgId, name: org.name });
+      }
+      await eventually(async () => expect(await orgIdByName(actors.manager, org.name)).toBe(orgId));
+    });
+
     test("a manager moves the org between areas; an unknown code is a 400", async ({ actors }) => {
       try {
         await putJson(actors.manager, "/api/org", { orgId, geoAreaCode: "1280" });
@@ -248,6 +264,33 @@ test.describe.serial(`mutations of ${org.name}`, () => {
         }
       }
       await expectStatus(actors.manager, "delete", "/api/group", { groupId }, 404, "manager, already deleted");
+    });
+
+    // The database compares text exactly; that two names differ only in case is the route's own check.
+    // It is an ILIKE underneath, so the name must be matched literally: "_" and "%" are not wildcards.
+    test("a group name is taken in any case, and only that name", async ({ actors }, testInfo) => {
+      const base = uniqueLabel(testInfo, "Case");
+      const created: string[] = [];
+      const create = async (name: string, expected: number, why: string) => {
+        await expectStatus(actors.manager, "post", "/api/group", { orgId, name }, expected, why);
+        if (expected === 201) created.push(await groupIdByName(actors.manager, orgId, name));
+      };
+      try {
+        await create(`${base} aXb`, 201, "first group");
+        await create(`${base} AXB`.toUpperCase(), 409, "same name in upper case");
+        await create(`${base} axb`.toLowerCase(), 409, "same name in lower case");
+        // Were the name used as a pattern, "a_b" would find "aXb" and "%" would find everything
+        await create(`${base} a_b`, 201, "an underscore is not a wildcard");
+        await create(`${base} %`, 201, "a percent sign is not a wildcard");
+        await create(`${base} A_B`, 409, "the underscore name itself, in another case");
+
+        const [first, second] = created;
+        await expectStatus(actors.manager, "put", "/api/group", { groupId: second, name: `${base} AxB` }, 409, "rename onto another group's name in another case");
+        await expectStatus(actors.manager, "put", "/api/group", { groupId: first, name: `${base} AxB` }, 200, "a group's own name can change case");
+      }
+      finally {
+        for (const groupId of created) await expectStatus(actors.manager, "delete", "/api/group", { groupId }, 200, "manager, cleanup");
+      }
     });
 
     test("ids outside the org are dropped from the member set", async ({ actors, admin }, testInfo) => {

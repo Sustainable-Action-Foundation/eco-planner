@@ -38,6 +38,8 @@ async function getCachedActionSummaries(accessContext: UserAccessContext | null,
     const actions = await prisma.actions.findMany({
       where: listedActionsWHERE(accessContext, orgId),
       select: actionSummarySelection(accessContext),
+      // Shown (and cut to the first few) as fetched: a fixed order, so the list does not shuffle when an action is edited
+      orderBy: { id: "asc" },
     });
     // Only the number leaves the reader, not the copies it was counted from
     return actions.map(withImplementations);

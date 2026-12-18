@@ -1,43 +1,46 @@
 /**
  * Runs a plan's SQL (scripts/lib/planSql.ts) straight against DATABASE_URL: the
- * same statements the SQL file holds, on one connection, so the transaction is
- * a real one (the Prisma adapter has leaked statements out of transactions before).
+ * same statements the SQL file holds, on one connection of the driver's own, so the
+ * transaction is the plan's and nothing else's (no pool, no Prisma in between).
  */
-import mariadb from "mariadb";
+import pg from "pg";
 import type { PlanSql } from "./planSql";
+import { SQL_BEGIN, SQL_COMMIT, sqlIdentifier } from "./sqlLiterals";
 
-/** Guards, one transaction checked before it commits, then the stored counts read back and compared. Throws on any mismatch. */
+/**
+ * One transaction: the guards, the statements, the check, the commit. Any error rolls all of
+ * it back and is thrown. Then the stored counts are read back and compared; throws on any mismatch.
+ */
 export async function runPlanSql(sql: PlanSql): Promise<void> {
   const url = new URL(process.env.DATABASE_URL ?? "");
-  const connection = await mariadb.createConnection({
-    host: decodeURIComponent(url.hostname),
-    port: Number(url.port || 3306),
-    user: decodeURIComponent(url.username),
-    password: decodeURIComponent(url.password),
-    database: decodeURIComponent(url.pathname.slice(1)),
-    charset: "utf8mb4",
-  });
+  // Prisma's own parameters are not the driver's (see src/lib/prisma/postgres-adapter.ts)
+  const schema = url.searchParams.get("schema");
+  for (const name of ["connection_limit", "pool_timeout", "connect_timeout", "schema"]) url.searchParams.delete(name);
+  const client = new pg.Client({ connectionString: url.toString() });
+  await client.connect();
   try {
-    for (const guard of sql.guards) await connection.query(guard);
-    await connection.query("START TRANSACTION");
+    if (schema) await client.query(`SET search_path TO ${sqlIdentifier(schema)}`);
+    await client.query(SQL_BEGIN);
     try {
-      // Without their trailing semicolons: the driver takes one statement per call
-      for (const statement of sql.statements) await connection.query(statement.replace(/;$/, ""));
-      await connection.query(sql.check);
-      await connection.query("COMMIT");
+      // One statement per call, without parameters: sent as written, like the file
+      for (const guard of sql.guards) await client.query(guard);
+      for (const statement of sql.statements) await client.query(statement);
+      await client.query(sql.check);
+      await client.query(SQL_COMMIT);
     }
     catch (err) {
-      await connection.query("ROLLBACK");
+      // Closing the connection rolls back too, should this fail
+      await client.query("ROLLBACK;").catch(() => undefined);
       throw err;
     }
     // Read back after the commit: trust the rows, not the absence of errors
-    const [stored] = await connection.query<Record<string, bigint | number>[]>(sql.verify.replace(/;$/, ""));
-    const names = Object.keys(stored).filter(key => !key.endsWith("_expected"));
-    console.error(names.map(key => `${key}: ${stored[key]} (väntat ${stored[`${key}_expected`]})`).join("\n"));
-    const mismatches = names.filter(key => Number(stored[key]) !== Number(stored[`${key}_expected`]));
+    const { rows } = await client.query<{ count: string, stored: string | number | null, expected: string | number }>(sql.verify);
+    console.error(rows.map(row => `${row.count}: ${row.stored} (väntat ${row.expected})`).join("\n"));
+    // COUNT is a bigint, which the driver hands over as a string
+    const mismatches = rows.filter(row => row.stored === null || Number(row.stored) !== Number(row.expected)).map(row => row.count);
     if (mismatches.length > 0) throw new Error(`Stored rows do not match the plan: ${mismatches.join(", ")}`);
   }
   finally {
-    await connection.end();
+    await client.end();
   }
 }

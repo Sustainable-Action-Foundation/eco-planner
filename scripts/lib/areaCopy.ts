@@ -27,8 +27,9 @@ import type { DateValues, GeoAreaRef } from "@/types";
 import type { TFunction } from "i18next";
 import { CopyMethod, ExternalRegistry, isIntensiveUnit, planCopy, seriesGetter } from "./leapCopyPlan";
 import type { CopyOptions, MaterializedExternal, NationalGoalSeed, PlannedCopy } from "./leapCopyPlan";
-import { goalStatement, raiseIf, seriesStatements, sqlFile, sqlString, storedChecks } from "./planSql";
+import { goalStatement, raiseIf, seriesStatements, sqlFile, storedChecks } from "./planSql";
 import type { PlanSql, SeriesRow, StoredCount } from "./planSql";
+import { SQL_UTC_NOW, sqlNumber, sqlString } from "./sqlLiterals";
 import type { StatisticsSnapshot } from "./statisticsSnapshot";
 
 export type AreaCopyInput = {
@@ -221,7 +222,7 @@ export type AreaCopySql = PlanSql;
 export function areaCopySourceGuard(plan: AreaCopyPlan): string {
   const { source } = plan.input;
   return raiseIf(
-    `(SELECT COUNT(*) FROM \`Goals\` WHERE \`roadmap_iteration_id\` = ${sqlString(source.iterationId)}) <> ${source.goalCount}`,
+    `(SELECT COUNT(*) FROM "Goals" WHERE "roadmap_iteration_id" = ${sqlString(source.iterationId)}) <> ${source.goalCount}`,
     "The source version's goals changed since this file was generated; nothing written",
   );
 }
@@ -256,16 +257,16 @@ export function areaCopyGoalStatements(plan: AreaCopyPlan): string[] {
 export function areaCopyStored(plan: AreaCopyPlan, prefix = ""): StoredCount[] {
   const { input, iteration } = plan;
   const counts = areaCopyCounts(plan);
-  const newGoals = `FROM \`Goals\` g WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`;
+  const newGoals = `FROM "Goals" g WHERE g."roadmap_iteration_id" = ${sqlString(iteration.id)}`;
   const stored: StoredCount[] = [
     ["goals", `SELECT COUNT(*) ${newGoals}`, counts.goals],
-    ["goals_with_series_and_recipe", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`data_series_id\` JOIN \`Recipes\` r ON r.\`id\` = d.\`recipe_used_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, counts.goals],
-    ["listed", `SELECT COUNT(*) ${newGoals} AND g.\`listing\` = 'LISTED'`, counts.listed],
-    ["unlisted", `SELECT COUNT(*) ${newGoals} AND g.\`listing\` = 'UNLISTED'`, counts.unlisted],
-    ["goal_values", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DateRecords\` v ON v.\`data_series_id\` = g.\`data_series_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, counts.goalRecords],
-    ["goals_linked_to_source", `SELECT COUNT(DISTINCT g.\`id\`) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`data_series_id\` JOIN \`_source_data_series\` l ON l.\`B\` = d.\`recipe_used_id\` JOIN \`Goals\` s ON s.\`data_series_id\` = l.\`A\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)} AND s.\`roadmap_iteration_id\` = ${sqlString(input.source.iterationId)}`, counts.goals],
-    ["goals_with_baseline", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`baseline_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, counts.goals],
-    ["goals_with_history", `SELECT COUNT(*) FROM \`Goals\` g JOIN \`DataSeries\` d ON d.\`id\` = g.\`historical_id\` WHERE g.\`roadmap_iteration_id\` = ${sqlString(iteration.id)}`, plan.copies.filter(copy => copy.historical).length],
+    ["goals_with_series_and_recipe", `SELECT COUNT(*) FROM "Goals" g JOIN "DataSeries" d ON d."id" = g."data_series_id" JOIN "Recipes" r ON r."id" = d."recipe_used_id" WHERE g."roadmap_iteration_id" = ${sqlString(iteration.id)}`, counts.goals],
+    ["listed", `SELECT COUNT(*) ${newGoals} AND g."listing" = 'LISTED'`, counts.listed],
+    ["unlisted", `SELECT COUNT(*) ${newGoals} AND g."listing" = 'UNLISTED'`, counts.unlisted],
+    ["goal_values", `SELECT COUNT(*) FROM "Goals" g JOIN "DateRecords" v ON v."data_series_id" = g."data_series_id" WHERE g."roadmap_iteration_id" = ${sqlString(iteration.id)}`, counts.goalRecords],
+    ["goals_linked_to_source", `SELECT COUNT(DISTINCT g."id") FROM "Goals" g JOIN "DataSeries" d ON d."id" = g."data_series_id" JOIN "_source_data_series" l ON l."B" = d."recipe_used_id" JOIN "Goals" s ON s."data_series_id" = l."A" WHERE g."roadmap_iteration_id" = ${sqlString(iteration.id)} AND s."roadmap_iteration_id" = ${sqlString(input.source.iterationId)}`, counts.goals],
+    ["goals_with_baseline", `SELECT COUNT(*) FROM "Goals" g JOIN "DataSeries" d ON d."id" = g."baseline_id" WHERE g."roadmap_iteration_id" = ${sqlString(iteration.id)}`, counts.goals],
+    ["goals_with_history", `SELECT COUNT(*) FROM "Goals" g JOIN "DataSeries" d ON d."id" = g."historical_id" WHERE g."roadmap_iteration_id" = ${sqlString(iteration.id)}`, plan.copies.filter(copy => copy.historical).length],
   ];
   return stored.map(([name, query, expected]) => [`${prefix}${name}`, query, expected]);
 }
@@ -279,11 +280,11 @@ export function areaCopyUndoStatements(plan: AreaCopyPlan): string[] {
   const series = planSeries(plan);
   const ids = (values: string[]) => values.length > 0 ? values.map(sqlString).join(", ") : "NULL";
   return [
-    `DELETE FROM \`Goals\` WHERE \`id\` IN (${ids(plan.copies.map(copy => copy.id))});`,
-    `DELETE FROM \`_source_data_series\` WHERE \`B\` IN (${ids(series.map(row => row.recipeId))});`,
-    `DELETE FROM \`DateRecords\` WHERE \`data_series_id\` IN (${ids(series.map(row => row.id))});`,
-    `DELETE FROM \`DataSeries\` WHERE \`id\` IN (${ids(series.map(row => row.id))});`,
-    `DELETE FROM \`Recipes\` WHERE \`id\` IN (${ids(series.map(row => row.recipeId))});`,
+    `DELETE FROM "Goals" WHERE "id" IN (${ids(plan.copies.map(copy => copy.id))});`,
+    `DELETE FROM "_source_data_series" WHERE "B" IN (${ids(series.map(row => row.recipeId))});`,
+    `DELETE FROM "DateRecords" WHERE "data_series_id" IN (${ids(series.map(row => row.id))});`,
+    `DELETE FROM "DataSeries" WHERE "id" IN (${ids(series.map(row => row.id))});`,
+    `DELETE FROM "Recipes" WHERE "id" IN (${ids(series.map(row => row.recipeId))});`,
   ];
 }
 
@@ -296,23 +297,23 @@ export function areaCopySql(plan: AreaCopyPlan): AreaCopySql {
 
   const guards = [
     raiseIf(
-      `(SELECT COUNT(*) FROM \`Roadmaps\` r JOIN \`AccessControls\` a ON a.\`id\` = r.\`access_control_id\` WHERE a.\`org_id\` = ${org} AND r.\`name\` = ${sqlString(input.name)}) > 0`,
+      `(SELECT COUNT(*) FROM "Roadmaps" r JOIN "AccessControls" a ON a."id" = r."access_control_id" WHERE a."org_id" = ${org} AND r."name" = ${sqlString(input.name)}) > 0`,
       "The org already has a roadmap with this name; nothing written",
     ),
     areaCopySourceGuard(plan),
   ];
 
   const statements: string[] = [
-    `INSERT INTO \`AccessControls\` (\`id\`, \`created_at\`, \`updated_at\`, \`org_id\`, \`sharing\`) VALUES (${sqlString(accessControl.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${org}, ${sqlString(accessControl.sharing)});`,
-    `INSERT INTO \`Roadmaps\` (\`id\`, \`created_at\`, \`updated_at\`, \`name\`, \`description\`, \`type\`, \`actor\`, \`geo_area_code\`, \`parent_roadmap_id\`, \`author_id\`, \`access_control_id\`) VALUES (${sqlString(roadmap.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${sqlString(input.name)}, ${sqlString(roadmap.description)}, ${sqlString(roadmap.type)}, ${sqlString(roadmap.actor)}, ${sqlString(input.area.code)}, ${sqlString(input.linkParent === false ? null : input.source.roadmapId)}, ${author}, ${sqlString(accessControl.id)});`,
-    `INSERT INTO \`RoadmapIterations\` (\`id\`, \`created_at\`, \`updated_at\`, \`author_id\`, \`description\`, \`roadmap_id\`, \`version\`, \`target_version\`, \`status\`, \`published_at\`) VALUES (${sqlString(iteration.id)}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), ${author}, ${sqlString(iteration.description)}, ${sqlString(roadmap.id)}, ${iteration.version}, ${iteration.targetVersion ?? "NULL"}, ${sqlString(iteration.status)}, UTC_TIMESTAMP(3));`,
+    `INSERT INTO "AccessControls" ("id", "created_at", "updated_at", "org_id", "sharing") VALUES (${sqlString(accessControl.id)}, ${SQL_UTC_NOW}, ${SQL_UTC_NOW}, ${org}, ${sqlString(accessControl.sharing)});`,
+    `INSERT INTO "Roadmaps" ("id", "created_at", "updated_at", "name", "description", "type", "actor", "geo_area_code", "parent_roadmap_id", "author_id", "access_control_id") VALUES (${sqlString(roadmap.id)}, ${SQL_UTC_NOW}, ${SQL_UTC_NOW}, ${sqlString(input.name)}, ${sqlString(roadmap.description)}, ${sqlString(roadmap.type)}, ${sqlString(roadmap.actor)}, ${sqlString(input.area.code)}, ${sqlString(input.linkParent === false ? null : input.source.roadmapId)}, ${author}, ${sqlString(accessControl.id)});`,
+    `INSERT INTO "RoadmapIterations" ("id", "created_at", "updated_at", "author_id", "description", "roadmap_id", "version", "target_version", "status", "published_at") VALUES (${sqlString(iteration.id)}, ${SQL_UTC_NOW}, ${SQL_UTC_NOW}, ${author}, ${sqlString(iteration.description)}, ${sqlString(roadmap.id)}, ${sqlNumber(iteration.version)}, ${sqlNumber(iteration.targetVersion)}, ${sqlString(iteration.status)}, ${SQL_UTC_NOW});`,
     ...areaCopyGoalStatements(plan),
   ];
 
   return { guards, statements, ...storedChecks(areaCopyStored(plan)) };
 }
 
-/** The SQL as a file for the mariadb client (see `sqlFile`). */
+/** The SQL as a file for psql (see `sqlFile`). */
 export function areaCopySqlFile(plan: AreaCopyPlan, generatedAt: Date): string {
   const sql = areaCopySql(plan);
   const { input } = plan;

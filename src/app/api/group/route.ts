@@ -2,6 +2,7 @@ import { getAccessContextFor } from "@/fetchers/getUserAccessContext";
 import { readJsonObject } from "@/functions/readJson";
 import serveTea from "@/lib/i18nServer";
 import { prisma } from "@/lib/prisma";
+import { equalsIgnoringCase } from "@/lib/prisma/textFilters";
 import { OrgRole } from "@/lib/prisma/generated";
 import { Prisma } from "@PRISMA-NAMESPACE-ONLY";
 import { getSession } from "@/lib/session";
@@ -42,6 +43,18 @@ async function validMembershipIds(orgId: string, memberIds: string[]): Promise<s
   return memberships.map(membership => membership.id);
 }
 
+/**
+ * Whether another group of the org already goes by this name, in any case. The unique index
+ * (org, name) compares exactly, so "Styrgrupp" and "styrgrupp" would otherwise both fit.
+ */
+async function groupNameTaken(orgId: string, name: string, exceptGroupId?: string): Promise<boolean> {
+  const other = await prisma.groups.findFirst({
+    where: { org_id: orgId, name: equalsIgnoringCase(name), ...(exceptGroupId ? { id: { not: exceptGroupId } } : {}) },
+    select: { id: true },
+  });
+  return other !== null;
+}
+
 /** Creates a new group in an org the requester manages */
 export async function POST(request: NextRequest) {
   const [accessContext, body, t] = await Promise.all([
@@ -72,6 +85,12 @@ export async function POST(request: NextRequest) {
   if (!managesOrg(accessContext, body.orgId)) {
     return Response.json({ message: t('api:group.manager_only') },
       { status: 403 },
+    );
+  }
+
+  if (await groupNameTaken(body.orgId, name)) {
+    return Response.json({ message: t('api:group.name_taken') },
+      { status: 409 },
     );
   }
 
@@ -138,6 +157,12 @@ export async function PUT(request: NextRequest) {
     // A 404 for existing-but-unmanaged groups too, to not leak their existence
     return Response.json({ message: t('api:group.not_found') },
       { status: 404 },
+    );
+  }
+
+  if (name !== undefined && await groupNameTaken(group.org_id, name, group.id)) {
+    return Response.json({ message: t('api:group.name_taken') },
+      { status: 409 },
     );
   }
 

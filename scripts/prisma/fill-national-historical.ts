@@ -28,6 +28,7 @@ import getTrafaTableContent from "@/lib/api/trafa/getTrafaTableContent";
 import { ExternalDataset } from "@/lib/api/utility";
 import { getLeapNationalSource } from "@/lib/leapNationalSeries";
 import { RoadmapType } from "@/lib/prisma/generated";
+import { containsIgnoringCase } from "@/lib/prisma/textFilters";
 import { UnitFlags } from "@/types/enums";
 import { dateValuesToDBDateRecord } from "@/functions/recipe/vectorAndMaskUtils";
 import type { ExternalVariable } from "@/functions/recipe";
@@ -61,8 +62,9 @@ async function main() {
   const goals = await prisma.goals.findMany({
     where: {
       historical_id: null,
-      roadmap_iteration: { roadmap: { type: RoadmapType.NATIONAL, ...(roadmap ? { name: { contains: roadmap } } : {}) } },
-      ...(only ? { indicator_parameter: { contains: only } } : {}),
+      roadmap_iteration: { roadmap: { type: RoadmapType.NATIONAL, ...(roadmap ? { name: containsIgnoringCase(roadmap) } : {}) } },
+      // Indicator parameters hold backslashes, which a bare `contains` would read as LIKE escapes
+      ...(only ? { indicator_parameter: containsIgnoringCase(only) } : {}),
     },
     select: {
       id: true,

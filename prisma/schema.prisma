@@ -5,7 +5,7 @@ generator client {
 }
 
 datasource db {
-  provider = "mysql"
+  provider = "postgresql"
 }
 
 enum RoadmapType {
@@ -116,7 +116,8 @@ enum GeoAreaType {
 // (whose first two digits are their county's code).
 model GeoAreas {
   code String      @id
-  // Not @unique: the db collation (utf8mb4_unicode_ci) equates å/a, so "Habo" and "Håbo" would collide
+  // Not @unique: kept as a plain index from the MariaDB days, when the collation equated å/a
+  // ("Habo" and "Håbo" collided). PostgreSQL compares exactly, so nothing collides any more.
   name String
   type GeoAreaType
 
@@ -134,7 +135,7 @@ model GeoAreas {
 model Roadmaps {
   id            String      @id @default(uuid())
   name          String
-  description   String      @db.Text
+  description   String
   created_at    DateTime    @default(now())
   updated_at    DateTime    @updatedAt
   // The target of this roadmap as a free-text display label, for example a country, region, municipality or organization
@@ -155,7 +156,7 @@ model Roadmaps {
   child_roadmaps    Roadmaps[]          @relation("roadmap_tree")
 
   // Comments related to this roadmap
-  comments    Comments[]    @relation("roadmap_comments")
+  comments Comments[] @relation("roadmap_comments")
 
   // Author of this roadmap, used for visual purposes only, not for access control
   author_id String?
@@ -174,7 +175,7 @@ model RoadmapIterations {
   // Timestamp of when the iteration was last updated
   updated_at  DateTime @updatedAt
   // Optional description of this specific iteration
-  description String?  @db.Text
+  description String?
 
   // The roadmap this is an iteration of
   roadmap_id     String
@@ -215,9 +216,9 @@ model Goals {
   // If no name is given, show indicator parameter instead
   name                String?
   // Longer description of goal
-  description         String? @db.Text
+  description         String?
   // Will be something similar to "Key\Energiomvandlingsanläggningar\Insatta bränslen för elproduktion\Naturgas", as defined by LEAP
-  indicator_parameter String  @db.Text
+  indicator_parameter String
 
   // Listed / unlisted / featured, see GoalListing
   listing GoalListing @default(LISTED)
@@ -296,6 +297,9 @@ model DateRecords {
 
 model Recipes {
   id     String @id @default(uuid())
+  // `json`, not `jsonb`: the document is stored as written, as it was in MariaDB, so the key order
+  // inside a recipe survives a round trip (jsonb re-sorts object keys; recipes are shown and
+  // compared in serialised form in places). Nothing filters on its contents in SQL.
   recipe Json   @db.Json
 
   org_id String
@@ -409,8 +413,8 @@ model ActionFields {
   action_id String
   action    Actions @relation("action_fields", fields: [action_id], references: [id], onDelete: Cascade)
 
-  header String          @db.TinyText
-  value  String          @db.Text
+  header String
+  value  String
   type   ActionFieldType @default(PARAGRAPH)
   // Display order within the action (also orders repeated same-header values in their list)
   order  Int             @default(0)
@@ -450,7 +454,7 @@ model Comments {
   updated_at DateTime @updatedAt
 
   // The comment itself
-  comment_text String @db.Text
+  comment_text String
 
   // The user who created this comment
   author_id String?
@@ -519,7 +523,7 @@ model Orgs {
   banner_updated_at DateTime?
 
   // The org's public profile, written by its managers and shown on its landing page to everyone
-  description   String?  @db.Text
+  description   String?
   org_type      OrgType?
   contact_email String?
   website       String?

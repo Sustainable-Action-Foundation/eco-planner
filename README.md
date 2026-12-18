@@ -12,8 +12,9 @@ You should have received a copy of the GNU Affero General Public License along w
 ## Setup
 This tool requires the following environment variables to be set:
 - `IRON_SESSION_PASSWORD`: Should be a string at least 32 characters long. This is used to encrypt the session cookie from the Iron Session library.
-- `DATABASE_URL`: Should be a connection string to a database. This is used by Prisma to connect to the database. The client connects through `@prisma/adapter-mariadb`, so a MySQL/MariaDB database is expected; targeting something else requires changing both the adapter setup in `src/lib/prisma/prisma.ts` and the `provider` in `prisma/schema.prisma`.
-  - Optional pool params in the query string (Prisma's names): `connection_limit` (default 10), `pool_timeout` in seconds (default 10), `connect_timeout` in seconds (default 1), e.g. `mysql://user:pass@host:3306/db?connection_limit=10&pool_timeout=10`. Recommended values per environment are in [`caching.md`](caching.md#database-pool).
+- `DATABASE_URL`: A PostgreSQL connection string, e.g. `postgresql://user:pass@localhost:5432/eco_planner`. Prisma connects through `@prisma/adapter-pg` (`src/lib/prisma/postgres-adapter.ts`); the `provider` in `prisma/schema.prisma` is `postgresql`.
+  - Optional pool params in the query string (Prisma's names): `connection_limit` (default 10) and `pool_timeout` in seconds (default 10), e.g. `postgresql://user:pass@host:5432/db?connection_limit=10&pool_timeout=10`. Recommended values per environment are in [`caching.md`](caching.md#database-pool).
+  - The database should be UTF8, with a linguistic collation (`en_US.UTF-8`, the `postgres` image's default; never `C`) and the time zone UTC; see [`docs/context/schema-and-migrations.md`](docs/context/schema-and-migrations.md#the-database-itself).
 - `MAIL_TENANT_ID`, `MAIL_CLIENT_ID`, `MAIL_CLIENT_SECRET`: Credentials for a Microsoft Entra app registration, used to send mail through Microsoft Graph with the client credentials flow.
 - `MAIL_USER`: The mailbox mail is sent from, e.g. `noreply@example.org`. Must exist in the tenant.
   - These `MAIL_`-variables are used in `src/mailClient.ts`. The app registration needs the application permissions `Mail.Send`, plus `Mail.ReadWrite` for the mailbox check in `verify()`.
@@ -24,7 +25,8 @@ On startup the app runs a self-test (`src/instrumentation.ts`) which checks the 
 
 1. Install dependencies with `yarn install`
 2. If you're setting up the database for the first time (for example, a clean development database), run `yarn prisma migrate deploy` to apply the existing migrations to the database..
-    - Any local MariaDB/MySQL server works for development, whether installed natively or run as a docker container.
+    - Any local PostgreSQL server (17 is what the test and staging stacks run) works for development, whether installed natively or run as a docker container, e.g. `docker run -d --name eco-planner-pg -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=eco_planner -p 127.0.0.1:5432:5432 -v eco-planner-pg-data:/var/lib/postgresql/data postgres:17`.
+    - `yarn prisma db seed` fills it with the test data.
 
 Now you should be able to run the app with `yarn dev` and access it at http://localhost:3000 or build it with `yarn build` and run it with `yarn start`.
 

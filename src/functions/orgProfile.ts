@@ -4,7 +4,7 @@ import { OrgType } from "@/lib/prisma/generated";
 
 /** Longest description accepted, in characters: a few sentences, not a page */
 export const orgDescriptionMaxLength = 1000;
-/** The contact and website columns are VARCHAR(191) */
+/** Longest contact address or website accepted (the columns themselves have no limit) */
 export const orgContactMaxLength = 191;
 
 /** The org's public profile as its managers write it; null clears a field */

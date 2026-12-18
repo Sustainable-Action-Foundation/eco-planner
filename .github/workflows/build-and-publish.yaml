@@ -124,14 +124,13 @@ jobs:
         id: run-tests
         if: ${{ !inputs.skip_tests }}
         env:
+          # No database secrets: the test stack's PostgreSQL is throwaway and its credentials are
+          # fixed in docker/compose.testing.yaml
           TEST_BASE_URL: ${{ secrets.TEST_BASE_URL }}
-          TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
           TEST_IRON_SESSION_PASSWORD: ${{ secrets.TEST_IRON_SESSION_PASSWORD }}
           TEST_MAIL_HOST: ${{ secrets.TEST_MAIL_HOST }}
           TEST_MAIL_USER: ${{ secrets.TEST_MAIL_USER }}
           TEST_MAIL_PASSWORD: ${{ secrets.TEST_MAIL_PASSWORD }}
-          TEST_MARIADB_DATABASE: ${{ secrets.TEST_MARIADB_DATABASE }}
-          TEST_MARIADB_ROOT_PASSWORD: ${{ secrets.TEST_MARIADB_ROOT_PASSWORD }}
           COMMIT_SHA: ${{ github.sha }}
           BUILDX_EXPERIMENTAL: 1
         run: |
@@ -244,8 +243,11 @@ jobs:
       - name: Render environment file
         env:
           IMAGE_TAG: sha-${{ github.sha }}
+          # postgresql://postgres:<MARIADB_ROOT_PASSWORD>@db:5432/<MARIADB_DATABASE>
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           IRON_SESSION_PASSWORD: ${{ secrets.IRON_SESSION_PASSWORD }}
+          # The MARIADB_* names are historical (renaming needs a repository admin): compose.staging.yaml
+          # uses them as the PostgreSQL superuser password and database name
           MARIADB_ROOT_PASSWORD: ${{ secrets.MARIADB_ROOT_PASSWORD }}
           MAIL_CLIENT_SECRET: ${{ secrets.MAIL_CLIENT_SECRET }}
           MARIADB_DATABASE: ${{ vars.MARIADB_DATABASE }}

@@ -50,6 +50,8 @@ async function getCachedGoalByIndicator(iterationId: string, indicatorParameter:
         },
       },
       select: relatedGoalSelection(accessContext),
+      // Should a version hold several goals with this indicator (and unit), always the same one
+      orderBy: { id: "asc" },
     });
 
     goal?.effects.sort(effectSorter);

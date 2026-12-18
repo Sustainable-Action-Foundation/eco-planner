@@ -4,6 +4,7 @@ import type { AreaCopyInput } from "../../scripts/lib/areaCopy";
 import { CopyMethod } from "../../scripts/lib/leapCopyPlan";
 import type { NationalGoalSeed } from "../../scripts/lib/leapCopyPlan";
 import { curatedKey, snapshotDateValues } from "../../scripts/lib/statisticsSnapshot";
+import { SQL_UTC_NOW } from "../../scripts/lib/sqlLiterals";
 import type { StatisticsSnapshot } from "../../scripts/lib/statisticsSnapshot";
 import { externalSelectionKey } from "../../src/functions/recipe/extractors";
 import { Recipe } from "../../src/functions/recipe/recipe";
@@ -11,6 +12,7 @@ import { RecipeDataTypes } from "../../src/functions/recipe/types/enums";
 import { GeoAreaType, GoalListing } from "../../src/lib/prisma/generated";
 import type { ApiSelectionItem, DatasetKeys } from "../../src/lib/api/apiTypes";
 import type { TFunction } from "i18next";
+import { readPostgresLiteral } from "../lib/sql";
 
 /*
  * The plan for copying a national scenario into an area as a roadmap of its
@@ -153,7 +155,7 @@ test.describe("areaCopySql", () => {
     const plan = await planAreaCopy(t, input, statistics);
     const counts = areaCopyCounts(plan);
     const { statements } = areaCopySql(plan);
-    const count = (table: string) => statements.filter(statement => statement.startsWith(`INSERT INTO \`${table}\``)).length;
+    const count = (table: string) => statements.filter(statement => statement.startsWith(`INSERT INTO "${table}"`)).length;
     // Three statistics (two populations, electric cars), and per goal a series and a baseline, plus one history
     expect(counts).toMatchObject({ goals: 3, listed: 2, unlisted: 1, series: 3 + 3 * 2 + 1 });
     expect(count("AccessControls")).toBe(1);
@@ -162,26 +164,33 @@ test.describe("areaCopySql", () => {
     expect(count("Recipes")).toBe(counts.recipes);
     expect(count("DataSeries")).toBe(counts.series);
     expect(count("Goals")).toBe(3);
-    const records = statements.filter(statement => statement.startsWith("INSERT INTO `DateRecords`")).join("").match(/\('\d{4}-01-01', /g);
+    const records = statements.filter(statement => statement.startsWith("INSERT INTO \"DateRecords\"")).join("").match(/\('\d{4}-01-01', /g);
     expect(records).toHaveLength(counts.records);
-    const links = statements.filter(statement => statement.startsWith("INSERT INTO `_source_data_series`")).join("").match(/\('[^']+', '[^']+'\)/g);
+    const links = statements.filter(statement => statement.startsWith("INSERT INTO \"_source_data_series\"")).join("").match(/\('[^']+', '[^']+'\)/g);
     expect(links).toHaveLength(counts.links);
 
-    const first = (table: string) => statements.findIndex(statement => statement.startsWith(`INSERT INTO \`${table}\``));
+    const first = (table: string) => statements.findIndex(statement => statement.startsWith(`INSERT INTO "${table}"`));
     const order = ["AccessControls", "Roadmaps", "RoadmapIterations", "Recipes", "DataSeries", "_source_data_series", "Goals"].map(first);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(statements.findLastIndex(statement => statement.startsWith("INSERT INTO `Recipes`"))).toBeLessThan(first("DataSeries"));
+    expect(statements.findLastIndex(statement => statement.startsWith("INSERT INTO \"Recipes\""))).toBeLessThan(first("DataSeries"));
   });
 
   test("strings are escaped and every statement is a single line", async () => {
     const plan = await planAreaCopy(t, input, statistics);
     const { statements } = areaCopySql(plan);
-    const goalInsert = statements.find(statement => statement.startsWith("INSERT INTO `Goals`") && statement.includes("Hare"));
-    expect(goalInsert).toContain("'O''Hare \\\\ annat'");
-    expect(goalInsert).toContain("'Key\\\\Luftfart\\\\Något helt annat'");
+    const goalInsert = statements.find(statement => statement.startsWith("INSERT INTO \"Goals\"") && statement.includes("Hare"));
+    // A backslash is an ordinary character in a plain PostgreSQL literal, so these are escape strings; read back, they are the texts
+    const name = "E'O''Hare \\\\ annat'";
+    const indicator = "E'Key\\\\Luftfart\\\\Något helt annat'";
+    expect(readPostgresLiteral(name)).toBe("O'Hare \\ annat");
+    expect(readPostgresLiteral(indicator)).toBe("Key\\Luftfart\\Något helt annat");
     // An empty description stays empty, a missing one stays NULL
-    expect(goalInsert).toContain("'O''Hare \\\\ annat', '', ");
-    expect(statements.find(statement => statement.startsWith("INSERT INTO `Goals`") && statement.includes("Elbilar"))).toContain("VALUES ('" + plan.copies[0].id + "', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), NULL, NULL, ");
+    expect(goalInsert).toContain(`${name}, '', ${indicator}, `);
+    expect(statements.find(statement => statement.startsWith("INSERT INTO \"Goals\"") && statement.includes("Elbilar"))).toContain(`VALUES ('${plan.copies[0].id}', ${SQL_UTC_NOW}, ${SQL_UTC_NOW}, NULL, NULL, `);
+    // The recipe goes into the json column as the text it is
+    const recipeInsert = statements.find(statement => statement.startsWith("INSERT INTO \"Recipes\"")) ?? "";
+    const recipeLiteral = /VALUES \('[^']+', (.*), 'org-id'\);$/.exec(recipeInsert)?.[1] ?? "";
+    expect(JSON.parse(readPostgresLiteral(recipeLiteral))).toEqual(plan.externals[0].recipe);
     for (const statement of statements) expect(statement).not.toContain("\n");
   });
 
@@ -189,19 +198,27 @@ test.describe("areaCopySql", () => {
     const plan = await planAreaCopy(t, input, statistics);
     const file = areaCopySqlFile(plan, new Date("2026-11-10T12:00:00Z"));
     const position = (text: string) => { const index = file.indexOf(text); expect(index, text).toBeGreaterThan(-1); return index; };
-    expect(position("already has a roadmap with this name")).toBeLessThan(position("START TRANSACTION;"));
-    expect(position("`roadmap_iteration_id` = 'source-version') <> 3")).toBeLessThan(position("START TRANSACTION;"));
-    expect(position("START TRANSACTION;")).toBeLessThan(position("INSERT INTO `AccessControls`"));
+    // The guards are the first thing the transaction does: whatever applies the file, a guard that raises leaves nothing written
+    expect(position("\nBEGIN;\n")).toBeLessThan(position("already has a roadmap with this name; nothing written"));
+    expect(position("already has a roadmap with this name; nothing written")).toBeLessThan(position("\"roadmap_iteration_id\" = 'source-version') <> 3"));
+    expect(position("\"roadmap_iteration_id\" = 'source-version') <> 3")).toBeLessThan(position("INSERT INTO \"AccessControls\""));
     expect(position("The stored rows do not match the plan")).toBeLessThan(position("\nCOMMIT;"));
-    expect(position("\nCOMMIT;")).toBeLessThan(position("AS `goals`, 3 AS `goals_expected`"));
+    expect(position("\nCOMMIT;")).toBeLessThan(position("('goals', (SELECT COUNT(*) FROM \"Goals\" g WHERE g.\"roadmap_iteration_id\" = '" + plan.iteration.id + "'), 3)"));
     expect(file.startsWith("-- Boden – Scenariot")).toBe(true);
-    expect(position("SET NAMES utf8mb4;")).toBeLessThan(position("DELIMITER //"));
+    // psql stops at the first error, and reads the file as UTF-8 whatever the terminal says
+    expect(position("\n\\set ON_ERROR_STOP on\n")).toBeLessThan(position("SET client_encoding = 'UTF8';"));
+    expect(position("SET client_encoding = 'UTF8';")).toBeLessThan(position("\nBEGIN;\n"));
+    expect(file.match(/^(BEGIN|COMMIT);$/gm)).toEqual(["BEGIN;", "COMMIT;"]);
+    // Each guard is a block of its own that raises
+    expect(file.match(/^DO \$guard\$$/gm)).toHaveLength(3);
+    expect(file.match(/RAISE EXCEPTION USING MESSAGE = '/g)).toHaveLength(3);
+    expect(file).not.toContain("`");
   });
 
   test("a non-finite value never reaches the SQL", async () => {
     const plan = await planAreaCopy(t, input, statistics);
     plan.copies[0].series.dateValues["2022-01-01T00:00:00.000Z"] = Number.NaN;
-    expect(() => areaCopySql(plan)).toThrow("non-finite");
+    expect(() => areaCopySql(plan)).toThrow("Not a storable number");
   });
 });
 
@@ -214,8 +231,8 @@ test.describe("a copy of some goals into a version that exists", () => {
     expect(plan.roadmap.id).toBe("ws-roadmap");
 
     const statements = areaCopyGoalStatements(plan);
-    expect(statements.some(statement => /INSERT INTO `(AccessControls|Roadmaps|RoadmapIterations)`/.test(statement))).toBe(false);
-    const goals = statements.filter(statement => statement.startsWith("INSERT INTO `Goals`"));
+    expect(statements.some(statement => /INSERT INTO "(AccessControls|Roadmaps|RoadmapIterations)"/.test(statement))).toBe(false);
+    const goals = statements.filter(statement => statement.startsWith("INSERT INTO \"Goals\""));
     expect(goals).toHaveLength(2);
     expect(goals.every(statement => statement.includes("'ws-version'"))).toBe(true);
     // The rest of the scenario is there for the recipes to read, not to be copied
@@ -224,23 +241,23 @@ test.describe("a copy of some goals into a version that exists", () => {
     expect(statements.some(statement => statement.includes("'author-id'"))).toBe(true);
     const authorless = areaCopyGoalStatements(await planAreaCopy(t, { ...input, authorId: null, only: new Set([electric.id]), into }, statistics));
     expect(authorless.some(statement => statement.includes("author-id"))).toBe(false);
-    expect(authorless.filter(statement => statement.startsWith("INSERT INTO `DataSeries`")).every(statement => /UTC_TIMESTAMP\(3\), '[^']+', NULL, /.test(statement))).toBe(true);
-    expect(authorless.filter(statement => statement.startsWith("INSERT INTO `Goals`")).every(statement => /'LISTED', NULL, 'ws-version'/.test(statement))).toBe(true);
+    expect(authorless.filter(statement => statement.startsWith("INSERT INTO \"DataSeries\"")).every(statement => statement.includes(`${SQL_UTC_NOW}, 'org-id', NULL, `))).toBe(true);
+    expect(authorless.filter(statement => statement.startsWith("INSERT INTO \"Goals\"")).every(statement => /'LISTED', NULL, 'ws-version'/.test(statement))).toBe(true);
     // A roadmap of its own is what areaCopySql writes, so it refuses this plan
     expect(() => areaCopySql(plan)).toThrow(/existing version/);
 
     expect(areaCopyStored(plan, "a_").find(([name]) => name === "a_goals")?.[2]).toBe(2);
     // The undo names every stored goal, series and recipe, goals first
     const undo = areaCopyUndoStatements(plan);
-    expect(undo[0].startsWith("DELETE FROM `Goals`")).toBe(true);
+    expect(undo[0].startsWith("DELETE FROM \"Goals\"")).toBe(true);
     for (const copy of plan.copies) {
       expect(undo[0]).toContain(copy.id);
       for (const series of [copy.series, copy.baseline, ...(copy.historical ? [copy.historical] : [])]) {
-        expect(undo.some(statement => statement.startsWith("DELETE FROM `DataSeries`") && statement.includes(series.id))).toBe(true);
-        expect(undo.some(statement => statement.startsWith("DELETE FROM `Recipes`") && statement.includes(series.recipeId))).toBe(true);
+        expect(undo.some(statement => statement.startsWith("DELETE FROM \"DataSeries\"") && statement.includes(series.id))).toBe(true);
+        expect(undo.some(statement => statement.startsWith("DELETE FROM \"Recipes\"") && statement.includes(series.recipeId))).toBe(true);
       }
     }
-    for (const external of plan.externals) expect(undo.some(statement => statement.startsWith("DELETE FROM `DataSeries`") && statement.includes(external.id))).toBe(true);
+    for (const external of plan.externals) expect(undo.some(statement => statement.startsWith("DELETE FROM \"DataSeries\"") && statement.includes(external.id))).toBe(true);
   });
 });
 
