@@ -1,6 +1,7 @@
 import type { JSONValue } from "@/types";
 import getPxWebTableContent from "./pxWeb/getPxWebTableContentAction";
 import getTrafaTableContent from "./trafa/getTrafaTableContentAction";
+import getKoladaTableContent from "./kolada/getKoladaTableContentAction";
 import { ExternalDataset } from "./utility";
 import type { ApiSelectionItem, ApiTableContent } from "./apiTypes";
 
@@ -32,6 +33,8 @@ export default async function getTableContent(tableId: string, externalDataset: 
     return await getPxWebTableContent(tableId, externalDataset, selection, language);
   } else if (dataset?.api === "Trafa") {
     return await getTrafaTableContent(tableId, selection, language);
+  } else if (dataset?.api === "Kolada") {
+    return await getKoladaTableContent(tableId, selection);
   } else {
     return null; // Unsupported dataset API
   }

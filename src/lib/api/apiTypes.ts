@@ -1,8 +1,9 @@
 import type { PxWebCompatMetricDimension, PxWebCompatTimeDimension, PxWebCompatRegularDimension } from "./pxWeb/pxWebApiV2Types";
 import type { TrafaCompatHierarchy, TrafaCompatMetricDimension, TrafaCompatRegularDimension, TrafaCompatTimeDimension } from "./trafa/trafaTypes";
+import type { KoladaCompatMetricDimension, KoladaCompatRegularDimension, KoladaCompatTimeDimension } from "./kolada/koladaTypes";
 
 /** The external datasets we know how to talk to. */
-export type DatasetKeys = "SCB" | "Trafa" | "SSB" | "STEM";
+export type DatasetKeys = "SCB" | "Trafa" | "SSB" | "STEM" | "Kolada";
 
 /**
  * Called by the external API cores when a request failed for a reason that may pass (network
@@ -16,7 +17,7 @@ export type DatasetData = {
   baseUrl: string,
   userFacingUrl: string,
   supportedLanguages: string[],
-  api: "PxWeb" | "Trafa",
+  api: "PxWeb" | "Trafa" | "Kolada",
   fullName?: string,
   alternateNames?: string[]
 };
@@ -48,7 +49,7 @@ export type ApiSelectionItem = {
  * One entry in a dataset's table catalog, as returned by `getTables`.
  * Everything beyond `tableId`/`label` exists to power client-side filtering of the
  * catalog, and is only present when the source's catalog endpoint provides it
- * (PxWeb's `/tables` does; Trafa's `/structure` does not).
+ * (PxWeb's `/tables` does; Trafa's `/structure` does not; Kolada's are filled in from its KPI records).
  */
 export type ApiTableListEntry = {
   tableId: string;
@@ -84,7 +85,21 @@ export type PxWebCompatTableMetadata = {
   api: "PxWeb";
 }
 
-export type ApiTableMetadata = TrafaCompatTableMetadata | PxWebCompatTableMetadata;
+/**
+ * A Kolada table is one KPI: a single measure with every year, so there is no metric and no
+ * time dimension to choose from, only the area. The selection UIs must cope with both being empty.
+ */
+export type KoladaCompatTableMetadata = {
+  tableId: string;
+  metricDimensions: KoladaCompatMetricDimension[];
+  timeDimensions: KoladaCompatTimeDimension[];
+  regularDimensions: KoladaCompatRegularDimension[];
+  hierarchies?: never;
+  language: string;
+  api: "Kolada";
+}
+
+export type ApiTableMetadata = TrafaCompatTableMetadata | PxWebCompatTableMetadata | KoladaCompatTableMetadata;
 
 export type ApiMetadataDimensionBase = {
   type: "metric" | "time" | "dimension";
@@ -98,7 +113,7 @@ export type ApiMetadataDimensionBase = {
   options: ApiSelectOptionBase[];
 }
 
-export type AnyApiMetadataDimension = TrafaCompatMetricDimension | TrafaCompatTimeDimension | TrafaCompatRegularDimension | PxWebCompatMetricDimension | PxWebCompatTimeDimension | PxWebCompatRegularDimension;
+export type AnyApiMetadataDimension = TrafaCompatMetricDimension | TrafaCompatTimeDimension | TrafaCompatRegularDimension | PxWebCompatMetricDimension | PxWebCompatTimeDimension | PxWebCompatRegularDimension | KoladaCompatMetricDimension | KoladaCompatTimeDimension | KoladaCompatRegularDimension;
 
 export type ApiHierarchyBase = {
   type: "hierarchy";

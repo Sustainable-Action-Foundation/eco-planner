@@ -15,6 +15,13 @@ import { getInitialSelectionValue, shouldVariableFieldsetBeVisible, metricSelect
 import type { ExternalData, ExternalDataState } from "@/components/types";
 import type { ApiSelectionItem, ApiTableContent } from "@/lib/api/apiTypes";
 
+/**
+ * How the table picker searches. The default only matches near the start of the name, but a
+ * table is often looked for by its id, which ends the label, or by a word late in a long title
+ * (Kolada's KPI titles): search the id too, and anywhere in the text, less loosely in return.
+ */
+const tableSearchOptions = { keys: ["name", "value"], ignoreLocation: true, threshold: 0.3 };
+
 // TODO: Maybe this should not be in /api
 // TODO: All id's in this component must be dynamic in case it is used multiple times on the same page.
 
@@ -257,6 +264,7 @@ export default function ExternalData({
           form: EXTERNAL_SELECTION_DETACHED_FORM,
           disabled: !dataSource ? true : false,
         }}
+        fuseOptions={tableSearchOptions}
         defaultValue={table ? { name: table.label, value: table.tableId } : false}
         options={
           tables
@@ -271,29 +279,32 @@ export default function ExternalData({
           table: value?.value ? { tableId: value.value, label: value.name } : null,
         })} />
 
-      <fieldset className={`width-100 min-width-0 ${!table ? 'fieldset-unset-pseudo-class' : ''}`}>
-        <legend className="padding-top-125 padding-bottom-75 font-weight-bold">
-          {t("components:query_builder.select_metric_for_table")}
-        </legend>
-        {table && tableMetadata ? (
-          // eslint-disable-next-line react-hooks/refs
-          tableMetadata.metricDimensions?.map((metricDimension) => (
-            metricSelectionHelper({
-              t,
-              metricDimension,
-              tableMetadata,
-              dataSource,
-              historicalSelection,
-              tryGetResult,
-              getInitialSelectionValue,
-            })
-          ))
-        ) : (
-          <p className="margin-0 color-gray margin-bottom-100">
-            {t("components:query_builder.select_source_for_metric")}
-          </p>
-        )}
-      </fieldset>
+      {/* A table that is its own measure (a Kolada KPI) has no metric to choose */}
+      {table && tableMetadata?.metricDimensions.length === 0 ? null : (
+        <fieldset className={`width-100 min-width-0 ${!table ? 'fieldset-unset-pseudo-class' : ''}`}>
+          <legend className="padding-top-125 padding-bottom-75 font-weight-bold">
+            {t("components:query_builder.select_metric_for_table")}
+          </legend>
+          {table && tableMetadata ? (
+            // eslint-disable-next-line react-hooks/refs
+            tableMetadata.metricDimensions?.map((metricDimension) => (
+              metricSelectionHelper({
+                t,
+                metricDimension,
+                tableMetadata,
+                dataSource,
+                historicalSelection,
+                tryGetResult,
+                getInitialSelectionValue,
+              })
+            ))
+          ) : (
+            <p className="margin-0 color-gray margin-bottom-100">
+              {t("components:query_builder.select_source_for_metric")}
+            </p>
+          )}
+        </fieldset>
+      )}
 
       <fieldset className={`width-100 min-width-0 ${!table ? 'fieldset-unset-pseudo-class' : ''}`}>
         <legend className="padding-top-125 padding-bottom-75 font-weight-bold">

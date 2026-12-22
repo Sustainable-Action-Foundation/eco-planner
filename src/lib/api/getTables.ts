@@ -1,5 +1,6 @@
 import getPxWebTables from "./pxWeb/getPxWebTables";
 import getTrafaTables from "./trafa/getTrafaTables";
+import getKoladaTables from "./kolada/getKoladaTables";
 import { ExternalDataset } from "./utility";
 
 export default async function getTables(externalDataset: string | undefined, locale: string) {
@@ -11,6 +12,8 @@ export default async function getTables(externalDataset: string | undefined, loc
     return (await getPxWebTables(externalDataset, locale))?.filter((table) => table != null) ?? null;
   } else if (dataset?.api === "Trafa") {
     return (await getTrafaTables(locale))?.filter((table) => table != null) ?? null;
+  } else if (dataset?.api === "Kolada") {
+    return await getKoladaTables();
   } else {
     return null; // Unsupported dataset API
   }

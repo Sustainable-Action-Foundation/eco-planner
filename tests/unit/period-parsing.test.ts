@@ -172,7 +172,7 @@ test.describe("formQueryHelper", () => {
 
 test.describe("isDataSetKeys and dataset lookup", () => {
   test("accepts exactly the canonical dataset keys", () => {
-    for (const key of ["SCB", "SSB", "Trafa", "STEM"]) expect(isDataSetKeys(key), key).toBe(true);
+    for (const key of ["SCB", "SSB", "Trafa", "STEM", "Kolada"]) expect(isDataSetKeys(key), key).toBe(true);
     for (const value of ["scb", "TRAFA", "", "Energimyndigheten", 1, null, undefined, {}]) expect(isDataSetKeys(value), JSON.stringify(value) ?? "undefined").toBe(false);
   });
 
@@ -182,6 +182,7 @@ test.describe("isDataSetKeys and dataset lookup", () => {
     expect(ExternalDataset.getDatasetByAlternateName("Statistics Sweden")).toBe(ExternalDataset.SCB);
     expect(ExternalDataset.getDatasetByAlternateName("Energimyndigheten")).toBe(ExternalDataset.STEM);
     expect(ExternalDataset.getDatasetByAlternateName("trafikanalys")).toBe(ExternalDataset.Trafa);
+    expect(ExternalDataset.getDatasetByAlternateName("kolada")).toBe(ExternalDataset.Kolada);
     expect(ExternalDataset.getDatasetByAlternateName("no-such-dataset")).toBeNull();
     expect(ExternalDataset.getDatasetByAlternateName("")).toBeNull();
     // Static members that are not datasets must not resolve
@@ -191,6 +192,7 @@ test.describe("isDataSetKeys and dataset lookup", () => {
   test("datasets group by API", () => {
     expect(ExternalDataset.getDatasetsByApi("PxWeb").sort()).toEqual(["SCB", "SSB", "STEM"]);
     expect(ExternalDataset.getDatasetsByApi("Trafa")).toEqual(["Trafa"]);
+    expect(ExternalDataset.getDatasetsByApi("Kolada")).toEqual(["Kolada"]);
     expect(ExternalDataset.getDatasetsByApi(["PxWeb", "Trafa", "PxWeb"]).sort()).toEqual(["SCB", "SSB", "STEM", "Trafa"]);
   });
 });

@@ -202,7 +202,14 @@ export default function RecipeQueryBuilder({
     if (!(selectorMenuRef.current instanceof HTMLDivElement)) return;
 
     const metricSelectElements = selectorMenuRef.current.querySelectorAll("select.metric");
-    if (metricSelectElements.length === 0) return;
+    if (metricSelectElements.length === 0) {
+      // A table that is its own measure (a Kolada KPI) has no metric select to unlock
+      // the variable fieldset from, so it is unlocked as soon as the table is chosen.
+      if (tableMetadata.metricDimensions.length === 0) {
+        document?.getElementsByName("variableSelectionFieldset").forEach(fieldset => fieldset.removeAttribute("disabled"));
+      }
+      return;
+    }
 
     const hasUnselectedMetric = Array.from(metricSelectElements).some((select) => {
       return select instanceof HTMLSelectElement && !select.value;
@@ -523,6 +530,10 @@ export default function RecipeQueryBuilder({
     const query = formQueryHelper(formData, tableMetadata, mainTimeDimensionId);
     const tableId = tableMetadata?.tableId ?? formData.get("externalTableId") as string ?? "";
 
+    // A table without a metric to choose never passes through handleMetricSelect, which is what
+    // moves the preview from its placeholder to "no result": do it at the first query instead
+    if (tableMetadata?.metricDimensions.length === 0) setDefaultMetricSelected(false);
+
     // Surface the description of each chosen metric next to the data
     setMetricDescriptions((tableMetadata?.metricDimensions ?? []).flatMap(metricDimension => {
       const chosen = metricDimension.options.find(option => option.value === formData.get(metricDimension.id));
@@ -786,16 +797,18 @@ export default function RecipeQueryBuilder({
                   />
                   {/* {t("components:query_builder.selected_table", { table: document.getElementById(`table${tableMetadata.id}`)?.innerText })} */}
                 </label>
-                <fieldset className="margin-block-100 smooth padding-50" style={{ border: "1px solid var(--gray-90)" }}>
-                  <legend className="padding-inline-50">
-                    <b>{t("components:query_builder.select_metric_for_table")}</b>
-                  </legend>
-                  <div>
-                    {tableMetadata.metricDimensions?.map((metricDimension) => (
-                      metricSelectionHelper(metricDimension, tableMetadata)
-                    ))}
-                  </div>
-                </fieldset>
+                {tableMetadata.metricDimensions.length > 0 ?
+                  <fieldset className="margin-block-100 smooth padding-50" style={{ border: "1px solid var(--gray-90)" }}>
+                    <legend className="padding-inline-50">
+                      <b>{t("components:query_builder.select_metric_for_table")}</b>
+                    </legend>
+                    <div>
+                      {tableMetadata.metricDimensions?.map((metricDimension) => (
+                        metricSelectionHelper(metricDimension, tableMetadata)
+                      ))}
+                    </div>
+                  </fieldset>
+                  : null}
                 <fieldset name="variableSelectionFieldset" disabled={true} className={`margin-block-100 smooth padding-25 fieldset-unset-pseudo-class`} style={{ border: `${shouldVariableFieldsetBeVisible(tableMetadata, dataSource) ? "1px solid var(--gray-90)" : ""}` }}>
                   {shouldVariableFieldsetBeVisible(tableMetadata, dataSource) ? (
                     <>

@@ -10,7 +10,7 @@ Next.js docs (this Next differs from older versions, read these and not your mem
   | Directive | Handler | Holds | Survives restart |
   | --- | --- | --- | --- |
   | `'use cache'` | Next's default in-memory LRU, `cacheMaxMemorySize: 256 MB` (default 50 MB) | every DB reader | no: **a restart (or deploy) flushes it**. That is also the only way to flush after out-of-band SQL (imports, backfills). |
-  | `'use cache: upstream'` | `src/lib/cache/upstreamCacheHandler.mjs`, disk-backed (`SAF_CACHE_DIR`, default `.next/cache/upstream`) | external statistics only: curated series, PxWeb metadata, SCB population/area | yes, also `revalidateTag()` state (`tags.json`). Not across builds: Next puts the build id in the key, so a deploy starts empty; expired files are pruned at startup. Wiped on every `next dev` start unless `SAF_CACHE_DIR` is set. Delete the directory to force a refetch; `SAF_CACHE_DEBUG=1` logs hits and writes. |
+  | `'use cache: upstream'` | `src/lib/cache/upstreamCacheHandler.mjs`, disk-backed (`SAF_CACHE_DIR`, default `.next/cache/upstream`) | external statistics only: curated series, PxWeb metadata, SCB population/area, the Kolada catalogue | yes, also `revalidateTag()` state (`tags.json`). Not across builds: Next puts the build id in the key, so a deploy starts empty; expired files are pruned at startup. Wiped on every `next dev` start unless `SAF_CACHE_DIR` is set. Delete the directory to force a refetch; `SAF_CACHE_DEBUG=1` logs hits and writes. |
 
 - Every DB fetcher in `src/fetchers/` is split into an uncached public wrapper and a `getCached*` function with `'use cache'`:
   - the wrapper reads the session via `getUserAccessContext()` (memoized per request with React `cache()`, never `'use cache'`) and passes the access context **as an argument**. The whole `UserAccessContext` (id, username, super admin flag, memberships with roles and group ids) is part of the cache key, so DB entries are **per user + per arguments**. Membership, role and group changes never need revalidation: they change the key.
@@ -45,6 +45,7 @@ Next.js docs (this Next differs from older versions, read these and not your mem
 | `curatedHistoricalData` | upstream SCB/Trafa data behind the curated catalog | nobody (TTL `days`, failures `minutes`; upstream handler) |
 | `scbPopulationQuery` | SCB population table TAB6471 | nobody (TTL `days`, failures `minutes`; upstream handler) |
 | `scbAreaQuery` | SCB land area table TAB6420 | nobody (TTL `days`, failures `minutes`; upstream handler) |
+| `koladaCatalogue` | Kolada's KPI catalogue and area list | nobody (TTL `days`, failures `minutes`; upstream handler) |
 
 ### Author names (bylines) are not tagged
 The content readers (roadmap, version, goal and action pages and lists) embed the author's name on each row, comment and attachment, and on purpose do **not** declare `user`. A changed name therefore shows on bylines within the cache life (15 min by default) or as soon as anything else revalidates that entry. That staleness is accepted.
@@ -100,6 +101,8 @@ Key = arguments; "ctx" = the full `UserAccessContext` (per user, `null` for anon
 | `getCachedPxWebTableMetadata` (getCuratedHistoricalData) | curatedHistoricalData; upstream, `days` / `minutes` | tableId, dataset | PxWeb table metadata + `failed` flag |
 | `getCachedQuery` (scbPopulationQuery) | scbPopulationQuery; upstream, `days` / `minutes` | areaCode | population number |
 | `getCachedQuery` (scbAreaQuery) | scbAreaQuery; upstream, `days` / `minutes` | areaCode | land area number |
+| `getCachedKoladaKpis` (koladaCatalogue) | koladaCatalogue; upstream, `days` / `minutes` | none | every Kolada KPI, slimmed to id, title, area level and gender flag (about 0.7 MB) + `failed` flag |
+| `getCachedKoladaAreas` (koladaCatalogue) | koladaCatalogue; upstream, `days` / `minutes` | none | Kolada's municipalities, regions and the nation + `failed` flag |
 
 Request-scoped (React `cache()`, not `'use cache'`): `getUserAccessContext`, `getAccessContextById` (`src/fetchers/getUserAccessContext.ts`). One lookup per render shared by layout, page and every fetcher; route handlers get one lookup per call.
 

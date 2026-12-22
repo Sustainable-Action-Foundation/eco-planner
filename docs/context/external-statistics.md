@@ -1,13 +1,15 @@
 # External statistics sources
 
-The app reads three public statistics APIs: SCB and Energimyndigheten (STEM), both PxWeb v2, and Trafa. The clients are in `src/lib/api/`; dataset definitions are in `src/lib/api/utility.ts`.
+The app reads four public statistics APIs: SCB and Energimyndigheten (STEM), both PxWeb v2, Trafa, and Kolada. The clients are in `src/lib/api/`; dataset definitions are in `src/lib/api/utility.ts`.
+
+A new kind of API needs: a key in `DatasetKeys` and `knownDatasetKeys`, a metadata type in the `ApiTableMetadata` union, a branch in the three dispatchers (`getTables`, `getTableMetadata`, `getTableContent`), a branch and a concurrency number in `src/fetchers/getCuratedHistoricalData.ts`, and a branch in the two script fetchers (`scripts/lib/statisticsFetch.ts`, `scripts/prisma/fill-national-historical.ts`).
 
 ## Guarded proxies
 - The server actions that proxy these APIs call `guardExternalApi()` (`src/lib/api/guardExternalApi.ts`): a signed-in session is required and each user gets a token bucket (60 burst, about 60 per minute; `src/lib/rateLimit.ts`).
 - Why: the actions are directly callable POST endpoints. Unguarded, anyone could make the server hammer a statistics office.
 - The guard sits **inside each action**, not in the client dispatcher.
 - The limiter is in memory. That is valid only because production runs a single app container. If the app is ever scaled out, move it to a shared store.
-- `guardExternalApi()` reads cookies, so it must not run inside `'use cache'`. Each client is split into a cache-safe core (`getPxWebTableContent`, `getTrafaTableContent`) and a guarded action (`...Action`). Cached callers use the core and guard in their uncached wrapper.
+- `guardExternalApi()` reads cookies, so it must not run inside `'use cache'`. Each client is split into a cache-safe core (`getPxWebTableContent`, `getTrafaTableContent`, `getKoladaTableContent`) and a guarded action (`...Action`). Cached callers use the core and guard in their uncached wrapper.
 - A 429 is retried once inside the fetch, waiting at most `MaxRetryAfterMs`.
 
 ## Caching
@@ -30,6 +32,20 @@ External answers are cached on disk with `'use cache: upstream'`: an answer (inc
 **Trafa**
 - A municipality query returns no rows unless its county is selected too (`reglan` plus `regkom`). No region dimension means the national total.
 - It returns no rows, not zeros, for categories an area has none of.
+
+**Kolada**
+- A different kind of source: a KPI ("nyckeltal") is one number per area, year and gender, and there is nothing else to select. One KPI is one "table" here, whose only dimension is the area (`municipality`); it has no metric and no time dimension, and the selection UIs hide the metric box for such tables. Splits such as fuel or sector are separate KPIs.
+- There is no metadata endpoint. The selection metadata is built from the KPI's catalogue record and the area list (`buildKoladaTableMetadata`).
+- The catalogue is about 5900 KPIs and 5 MB, with no HTTP caching headers. It is fetched on the server, slimmed and cached (`src/lib/api/kolada/koladaCatalogue.ts`); browsers get the table list through a guarded action. Most KPIs are about schools, health and care; the table list's variable filter can narrow it to municipal KPIs.
+- A page's `count` is the size of that page, not the total: follow `next_url`. Pages hold at most 5000 rows, and a list parameter at most 25 items.
+- Area ids: a municipality is SCB's code as is, a region is `"00"` + the county code, the nation is `"0000"`. For a municipal share, the region's value has been seen to be the unweighted mean of its municipalities, not a county total.
+- There is no unit field. The unit is the end of the title ("…, andel (%)", "…, MWh/inv"); `koladaUnitFromTitle` reads it for the endings we can write as one of our units and the query builder offers it as a suggestion. `mil/inv` and `antal/1000 inv` get none.
+- An unknown KPI, a removed one and one that is not published for the area all answer 200 with an empty list. That is "no values", not a failure. KPIs are removed and renumbered without notice, so a saved selection can go empty.
+- Years without a value come as rows with a null value (status `Missing`, or `Privacy` when suppressed) or not at all.
+- A malformed path (a non-numeric year) answers 500, so KPI and area ids are checked before a request is built.
+- It normally answers in well under a second, but has been seen to stall for minutes and then answer 504 (2026-12-22). Every request has a 15 s limit (`koladaFetch.ts`), so a stall fails the fetch instead of hanging the cache fill; the failure is cached for minutes like any other. The PxWeb and Trafa clients have no such limit.
+- Values divided by gender come as K, M and T; only the total is read unless the selection names a `gender`, which the selection UI does not offer yet.
+- Terms: free to use; "Källa: Kolada" must be stated for their data as is, and Kolada must **not** be named as the source of data we have processed ourselves. The historical footnote names the dataset of a goal's raw history, which fits; do not add a Kolada attribution to scaled or computed series.
 
 ## Selection UI
 `src/components/form/api/externalData.tsx` shows a status line while a selection is built: missing dimensions, fetching, no values, or a summary of the series. When a previously complete selection becomes incomplete, `ExternalDataSeriesInput` empties the recipe, and the goal form refuses to save a history section without one. Why: an unfinished selection used to save a goal silently without history.
