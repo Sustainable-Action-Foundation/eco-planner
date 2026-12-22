@@ -4,6 +4,7 @@ import CuratedHistoricalData from "@/components/pages/sections/historicalData";
 import LikedGoals from "@/components/pages/sections/likedGoals";
 import NationalGoals from "@/components/pages/sections/nationalGoals";
 import ShowHiddenToggle from "@/components/form/filters/showHiddenToggle";
+import { LinkTab, LinkTabPanel, LinkTabs } from "@/components/generic/tablist/linkTabs";
 import RoadmapTree from "@/components/tables/roadmapTables/roadmapTree";
 import { getActionSummaries } from "@/fetchers";
 import { OrgTab, OrgView, orgLandingPath } from "@/functions/orgLanding";
@@ -81,18 +82,18 @@ export default async function OrgWorkingView(props: WorkingViewProps) {
       </div>
     </section>
 
-    <nav className={styles.tabs} aria-label={t("pages:org_landing.tabs.label")} data-testid="org-tabs">
+    <LinkTabs label={t("pages:org_landing.tabs.label")} selected={tab} data-testid="org-tabs">
       {tabs.map(item => (
-        <Link key={item} href={orgLandingPath(org.id, { tab: item })} aria-current={item === tab ? "page" : undefined} data-tab={item}>
+        <LinkTab key={item} href={orgLandingPath(org.id, { tab: item })} selected={item === tab} data-tab={item}>
           {tabLabels[item]}
           {item === OrgTab.Liked || item === OrgTab.Members ? <Suspense key={org.id} fallback={null}><TabCount orgId={org.id} tab={item} /></Suspense> : null}
-        </Link>
+        </LinkTab>
       ))}
-    </nav>
+    </LinkTabs>
 
-    <div className="margin-top-200 margin-bottom-300" data-testid="org-tab-panel" data-tab={tab}>
+    <LinkTabPanel className="margin-bottom-300" data-testid="org-tab-panel" data-tab={tab}>
       <TabPanel {...props} />
-    </div>
+    </LinkTabPanel>
   </>;
 }
 

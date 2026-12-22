@@ -17,6 +17,7 @@ Commenting needs view access and a signed-in user; no grant is needed on public 
 - `AccessControls` hangs off the **roadmap only**. Versions, goals, effects and versioned actions inherit it. There are no per-version access controls, which rules out a public version under a private roadmap.
 - `AccessControls.org_id` is the owning org. `AccessGrants` pairs an access control with a group at level `RO` or `RW`.
 - Actions are org-owned (`Actions.org_id`). Without a version they are the shared, world-readable action database.
+- An action's copies (`origin_action_id`) are counted whether or not the viewer may see them: an original says how many orgs hold a copy. That number is the only thing told about a hidden copy; see [actions.md](actions.md#origins-and-neighbours).
 - Data series have no access control. Their visibility is derived from the goal or effect they belong to (`visibleDataSeriesWHERE`). A series derived from another org's series belongs to the deriving org; if access to the source is later revoked, the stored copy stays.
 - What a series was computed from does not come with it. A recipe's source series (`Recipes.source_data_series`: a copied goal's series, an inherited baseline) follow their own goal or effect, so a public copy of a goal under a closed roadmap or in a draft shows its own values and nothing of the original (`visibleSourceSeriesWHERE`).
   - Filtered in the query: every selection in `src/fetchers/inclusionSelectors.ts` that carries a series' recipe narrows `source_data_series` with it.

@@ -74,26 +74,27 @@ export const nameSelector = {
 } satisfies Prisma.RoadmapsSelect;
 
 /**
- * The copies of an original that count as its implementations, as a list reads them: the ones
- * the viewer may see, and of those only the owning org (`implementationCount` counts the orgs).
- * This is the one place that decides which copies are counted. To count hidden copies too, by
- * number only, drop the `where`: nothing but `org_id` is read, and the readers turn the rows
- * into a number before returning (`withImplementations`).
+ * The copies of an original that count as its implementations: every copy, whether or not the
+ * viewer may see it, and of each only the owning org (`implementationCount` counts the orgs).
+ * This is the one place that decides which copies are counted. A copy the viewer may not see
+ * contributes its org id to the count and nothing else: the readers turn the rows into a number
+ * before returning (`withImplementations`), so neither the copies nor their orgs leave the
+ * reader. Not a function of the viewer for that reason: the number is the same for everyone.
  */
-export const countedCopiesSelection = (ctx: UserAccessContext | null) => ({
-  where: visibleActionsWHERE(ctx),
+export const countedCopiesSelection = {
   select: { org_id: true },
-}) satisfies Prisma.Actions$derived_actionsArgs;
+} satisfies Prisma.Actions$derived_actionsArgs;
 
 /**
- * The family around a listed action, as far as the viewer may see it: for a copy the original
- * and its owning org (null when the original is hidden from the viewer), for an original the
- * copies that count. Readers pass each action through `withImplementations` before returning,
- * so that the count, and not the copies, is what they deliver.
+ * The family around a listed action: for a copy the original and its owning org, as far as the
+ * viewer may see it (null when the original is hidden from the viewer); for an original the
+ * copies that count, hidden ones included. Readers pass each action through
+ * `withImplementations` before returning, so that the count, and not the copies, is what they
+ * deliver.
  */
 export const actionFamilySelection = (ctx: UserAccessContext | null) => ({
   origin_action: { where: visibleActionsWHERE(ctx), select: { id: true, org: { select: { name: true } } } },
-  derived_actions: countedCopiesSelection(ctx),
+  derived_actions: countedCopiesSelection,
 }) satisfies Prisma.ActionsSelect;
 
 const dataSeriesInclusionSelection = (ctx: UserAccessContext | null) => ({

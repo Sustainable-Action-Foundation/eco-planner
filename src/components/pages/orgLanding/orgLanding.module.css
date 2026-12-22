@@ -18,34 +18,6 @@
   font-weight: 500;
 }
 
-/* The section tabs: one row that scrolls sideways inside itself on narrow screens */
-.tabs {
-  display: flex;
-  gap: .25rem;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--gray-80);
-}
-
-.tabs > a {
-  padding: .5rem .75rem;
-  white-space: nowrap;
-  color: var(--gray-30, #4d4d4d);
-  font-weight: 500;
-  text-decoration: none;
-  border-bottom: 3px solid transparent;
-}
-
-.tabs > a:hover,
-.tabs > a:focus-visible {
-  color: black;
-  text-decoration: underline;
-}
-
-.tabs > a[aria-current="page"] {
-  color: black;
-  border-bottom-color: var(--seagreen);
-}
-
 .card {
   padding: 1rem;
   border: 1px solid var(--gray-80);
