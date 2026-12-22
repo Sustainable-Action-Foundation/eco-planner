@@ -24,7 +24,7 @@ registerHooks({
   },
 });
 
-const { fetchKoladaAreas, fetchKoladaKpis, fetchKoladaPages } = await import("../../src/lib/api/kolada/koladaFetch");
+const { fetchKoladaAreas, fetchKoladaKpiDescription, fetchKoladaKpis, fetchKoladaPages } = await import("../../src/lib/api/kolada/koladaFetch");
 const getKoladaTableContent = (await import("../../src/lib/api/kolada/getKoladaTableContent")).default;
 
 /*
@@ -190,6 +190,14 @@ test.describe("the Kolada catalogue as tables", () => {
     expect(metadata).toMatchObject({ tableId: "U07414", api: "Kolada", language: "sv", metricDimensions: [], timeDimensions: [] });
     expect(metadata.regularDimensions).toHaveLength(1);
     expect(metadata.regularDimensions[0]).toMatchObject({ id: "municipality", type: "dimension", optional: false });
+  });
+
+  test("Kolada's description of the KPI comes with the metadata when there is one", () => {
+    const description = "Antal timavlönade som arbetat mer än 8 timmar under november. Avser kommunalt anställda.";
+    expect(buildKoladaTableMetadata(summaries[0], areas, description).description).toBe(description);
+    expect("description" in buildKoladaTableMetadata(summaries[0], areas)).toBe(false);
+    expect("description" in buildKoladaTableMetadata(summaries[0], areas, null)).toBe(false);
+    expect("description" in buildKoladaTableMetadata(summaries[0], areas, "")).toBe(false);
   });
 
   test("areas follow the KPI's level: the nation first, then municipalities and regions in Swedish order", () => {
@@ -386,6 +394,52 @@ test.describe("fetchKoladaKpis and fetchKoladaAreas", () => {
     );
     expect(result).toEqual(areas);
     expect(requests[0].url.pathname).toBe("/v3/municipality");
+  });
+});
+
+test.describe("fetchKoladaKpiDescription", () => {
+  test("asks for the one KPI and gives its description, trimmed", async () => {
+    const { result, requests } = await withFetch(
+      () => page([{ ...wasteShare, description: "Antal kilogram hushållsavfall … Källa: Avfall Sverige.\n" }]),
+      () => fetchKoladaKpiDescription("U07414"),
+    );
+    expect(result).toBe("Antal kilogram hushållsavfall … Källa: Avfall Sverige.");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url.pathname).toBe("/v3/kpi/U07414");
+  });
+
+  test("line breaks that Kolada writes out as a backslash and an n become real ones, and a trailing one goes", async () => {
+    const written = "Antal timavlönade som arbetat mer än 8 timmar under november.\\nKälla: SKR:s personalstatistik (novemberstatistiken).\\n";
+    const { result } = await withFetch(() => page([{ ...wasteShare, description: written }]), () => fetchKoladaKpiDescription("U07414"));
+    expect(result).toBe("Antal timavlönade som arbetat mer än 8 timmar under november.\nKälla: SKR:s personalstatistik (novemberstatistiken).");
+  });
+
+  test("a KPI without a description, or one Kolada does not have, gives null without being a failure", async () => {
+    const answers = [page([{ ...nearTransit, description: null }]), page([{ ...nearTransit, description: "  " }]), page([nearTransit]), page([])];
+    for (const answer of answers) {
+      const failures = failureCounter();
+      const { result } = await withFetch(() => answer, () => fetchKoladaKpiDescription("N07418", failures));
+      expect(result).toBeNull();
+      expect(failures.count).toBe(0);
+    }
+  });
+
+  test("the description of another KPI is not taken", async () => {
+    const { result } = await withFetch(() => page([wasteShare]), () => fetchKoladaKpiDescription("N07418"));
+    expect(result).toBeNull();
+  });
+
+  test("a malformed id never reaches Kolada", async () => {
+    const { result, requests } = await withFetch(() => page([wasteShare]), () => fetchKoladaKpiDescription("U07414,N07418"));
+    expect(result).toBeNull();
+    expect(requests).toHaveLength(0);
+  });
+
+  test("a failed request gives null and reports the failure", async () => {
+    const failures = failureCounter();
+    const { result } = await withFetch(() => new Response("", { status: 504 }), () => fetchKoladaKpiDescription("U07414", failures));
+    expect(result).toBeNull();
+    expect(failures.count).toBe(1);
   });
 });
 

@@ -103,6 +103,7 @@ Key = arguments; "ctx" = the full `UserAccessContext` (per user, `null` for anon
 | `getCachedQuery` (scbAreaQuery) | scbAreaQuery; upstream, `days` / `minutes` | areaCode | land area number |
 | `getCachedKoladaKpis` (koladaCatalogue) | koladaCatalogue; upstream, `days` / `minutes` | none | every Kolada KPI, slimmed to id, title, area level and gender flag (about 0.7 MB) + `failed` flag |
 | `getCachedKoladaAreas` (koladaCatalogue) | koladaCatalogue; upstream, `days` / `minutes` | none | Kolada's municipalities, regions and the nation + `failed` flag |
+| `getCachedKoladaKpiDescription` (koladaCatalogue) | koladaCatalogue; upstream, `days` / `minutes` | kpiId | Kolada's description of one KPI (the catalogue entry leaves descriptions out) + `failed` flag |
 
 Request-scoped (React `cache()`, not `'use cache'`): `getUserAccessContext`, `getAccessContextById` (`src/fetchers/getUserAccessContext.ts`). One lookup per render shared by layout, page and every fetcher; route handlers get one lookup per call.
 

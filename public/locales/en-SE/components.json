@@ -221,6 +221,7 @@
     "series_summary": "Series: {{count}} periods ({{first}}–{{last}}).",
     "showing_table_count": "Showing {{shown}} of {{total}} tables",
     "table": "Table",
+    "table_description": "The source's description",
     "time_unit_annual": "Annual",
     "time_unit_monthly": "Monthly",
     "time_unit_other": "Other",

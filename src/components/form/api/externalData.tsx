@@ -279,6 +279,14 @@ export default function ExternalData({
           table: value?.value ? { tableId: value.value, label: value.name } : null,
         })} />
 
+      {/* What the source says the table measures: a title alone can mislead about what is counted */}
+      {table && tableMetadata?.description ?
+        <p className="margin-top-0 margin-bottom-100 font-size-14px color-gray" lang={tableMetadata.language} data-testid="table-description">
+          <span className="font-weight-500">{t("components:query_builder.table_description")}: </span>
+          {tableMetadata.description}
+        </p>
+        : null}
+
       {/* A table that is its own measure (a Kolada KPI) has no metric to choose */}
       {table && tableMetadata?.metricDimensions.length === 0 ? null : (
         <fieldset className={`width-100 min-width-0 ${!table ? 'fieldset-unset-pseudo-class' : ''}`}>
