@@ -10,6 +10,7 @@ import { RecipeDataTypes, VectorIndexPickerOptions } from "@/functions/recipe/ty
 import getPxWebTableContent from "@/lib/api/pxWeb/getPxWebTableContent";
 import getPxWebTableMetadata from "@/lib/api/pxWeb/getPxWebTableMetadata";
 import getTrafaTableContent from "@/lib/api/trafa/getTrafaTableContent";
+import getKoladaTableContent from "@/lib/api/kolada/getKoladaTableContent";
 import { ExternalDataset } from "@/lib/api/utility";
 import { buildRegionSelection, CuratedRegionKind, findRegionCodeByLabel } from "@/lib/curatedHistoricalData";
 import { UnitFlags } from "@/types/enums";
@@ -23,6 +24,7 @@ async function getTableContent(tableId: string, dataset: string, selection: ApiS
   const api = ExternalDataset.getDatasetByAlternateName(dataset)?.api;
   if (api === "PxWeb") return getPxWebTableContent(tableId, dataset, selection, "sv");
   if (api === "Trafa") return getTrafaTableContent(tableId, selection, "sv");
+  if (api === "Kolada") return getKoladaTableContent(tableId, selection);
   return null;
 }
 

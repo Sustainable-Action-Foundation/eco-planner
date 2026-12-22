@@ -91,9 +91,25 @@ export class ExternalDataset {
   static trafa = this.Trafa;
 
 
+  // Kolada
+  /**
+   * Municipal and regional key figures (KPIs) from RKA, Rådet för främjande av kommunala analyser, with their own REST API (v3).
+   * Their terms: state "Källa: Kolada" for their data as is, and do not name Kolada as the source of anything we have processed ourselves.
+   */
+  static Kolada: DatasetData = {
+    baseUrl: "https://api.kolada.se/v3/",
+    userFacingUrl: "https://www.kolada.se/",
+    supportedLanguages: ["sv"],
+    api: "Kolada",
+    fullName: "Kolada",
+    alternateNames: ["kolada", "rka", "rådet för främjande av kommunala analyser"],
+  };
+  static kolada = this.Kolada;
+
+
   // Utility methods and properties
   /** A list of dataset keys with "canonical" casing. Should match the main keys of the class and be safe to use everywhere */
-  static knownDatasetKeys: DatasetKeys[] = ["SCB", "SSB", "Trafa", "STEM"];
+  static knownDatasetKeys: DatasetKeys[] = ["SCB", "SSB", "Trafa", "STEM", "Kolada"];
 
   /**
    * Returns a list of datasets using the specified API(s).

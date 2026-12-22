@@ -25,6 +25,7 @@ import { fetchExternalVariableData } from "@/functions/recipe";
 import { RecipeDataTypes, VectorIndexPickerOptions } from "@/functions/recipe/types/enums";
 import getPxWebTableContent from "@/lib/api/pxWeb/getPxWebTableContent";
 import getTrafaTableContent from "@/lib/api/trafa/getTrafaTableContent";
+import getKoladaTableContent from "@/lib/api/kolada/getKoladaTableContent";
 import { ExternalDataset } from "@/lib/api/utility";
 import { getLeapNationalSource } from "@/lib/leapNationalSeries";
 import { RoadmapType } from "@/lib/prisma/generated";
@@ -41,6 +42,7 @@ async function getTableContent(tableId: string, dataset: string, selection: ApiS
   const api = ExternalDataset.getDatasetByAlternateName(dataset)?.api;
   if (api === "PxWeb") return getPxWebTableContent(tableId, dataset, selection);
   if (api === "Trafa") return getTrafaTableContent(tableId, selection);
+  if (api === "Kolada") return getKoladaTableContent(tableId, selection);
   return null;
 }
 

@@ -2,6 +2,7 @@ import "server-only";
 import getPxWebTableContent from "@/lib/api/pxWeb/getPxWebTableContent";
 import getPxWebTableMetadata from "@/lib/api/pxWeb/getPxWebTableMetadata";
 import getTrafaTableContent from "@/lib/api/trafa/getTrafaTableContent";
+import getKoladaTableContent from "@/lib/api/kolada/getKoladaTableContent";
 import { ExternalDataset } from "@/lib/api/utility";
 import { fetchExternalVariableData } from "@/functions/recipe/extractors";
 import { RecipeDataTypes, VectorIndexPickerOptions } from "@/functions/recipe/types/enums";
@@ -69,13 +70,15 @@ export async function getCuratedHistoricalEntries(t: TFunction, geoArea: Curated
  * Energimyndigheten (STEM) answers even 2 concurrent requests with 429s (measured 2026-10-12,
  * despite the PxWeb path's retry after Retry-After), so it stays strictly serial, and so does SCB
  * (also PxWeb, rate-limited per IP, not measured). Trafa took 3 at a time without complaint;
- * drop it to 2 if it starts answering 429.
+ * drop it to 2 if it starts answering 429. Kolada states no limit and answers in about 0.2 s;
+ * 3 is a guess, not measured.
  */
 const seriesConcurrency: Record<DatasetKeys, number> = {
   STEM: 1,
   SCB: 1,
   SSB: 1,
   Trafa: 3,
+  Kolada: 3,
 };
 
 /**
@@ -214,6 +217,8 @@ async function getTableContent(tableId: string, externalDataset: string, selecti
     return getPxWebTableContent(tableId, externalDataset, selection, "sv", undefined, onFailure);
   } else if (dataset?.api === "Trafa") {
     return getTrafaTableContent(tableId, selection, "sv", onFailure);
+  } else if (dataset?.api === "Kolada") {
+    return getKoladaTableContent(tableId, selection, { onFailure });
   }
   return null;
 }
