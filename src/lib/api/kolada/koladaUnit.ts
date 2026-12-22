@@ -2,7 +2,7 @@
  * Kolada has no unit field: the unit only shows at the end of the KPI title ("…, andel (%)",
  * "…, MWh/inv", "… installerad effekt (MW)"). This reads it out for the endings we can write as
  * one of our units, and gives null for the rest (indexes, yes/no answers, "antal/1000 inv" and
- * other endings that would need the values rescaled). A suggestion only: the user declares the unit.
+ * other endings we have no unit for). A suggestion only: the user declares the unit.
  */
 
 /** How the parts of a Kolada unit ending are written in our units (`src/math.ts`). Keys are lower case. */
@@ -11,6 +11,8 @@ const unitParts: Record<string, string> = {
   "procent": "procent",
   "antal": "antal",
   "kr": "kr",
+  "tkr": "tkr",
+  "mnkr": "mnkr",
   "kg": "kg",
   "ton": "ton",
   "kwh": "kWh",
@@ -40,19 +42,35 @@ function toOurUnit(ending: string): string | null {
   return parts.join("/");
 }
 
+/** Where a title states its unit: the trailing parenthesis ("… installerad effekt (MW)") and the part after the last comma ("…, MWh/inv") */
+function unitEndings(title: string): string[] {
+  const cleaned = title.replace(discontinuedMarker, "").trim();
+  const parenthesis = /\(([^()]+)\)$/.exec(cleaned);
+  const lastComma = cleaned.lastIndexOf(",");
+  return [
+    ...(parenthesis ? [parenthesis[1].trim()] : []),
+    ...(lastComma === -1 ? [] : [cleaned.slice(lastComma + 1).trim()]),
+  ];
+}
+
 /** The unit a Kolada KPI title ends with, written as one of our units; null when the title has none we know. */
 export function koladaUnitFromTitle(title: string): string | null {
-  const cleaned = title.replace(discontinuedMarker, "").trim();
-
-  // "…, andel (%)" and "… installerad effekt (MW)": the unit is the trailing parenthesis
-  const parenthesis = /\(([^()]+)\)$/.exec(cleaned);
-  if (parenthesis) {
-    const unit = toOurUnit(parenthesis[1]);
+  for (const ending of unitEndings(title)) {
+    const unit = toOurUnit(ending);
     if (unit) return unit;
   }
+  return null;
+}
 
-  // "…, MWh/inv": the unit is the part after the last comma
-  const lastComma = cleaned.lastIndexOf(",");
-  if (lastComma === -1) return null;
-  return toOurUnit(cleaned.slice(lastComma + 1));
+/** "antal/1000 inv", "antal/100 000 inv": a one followed by at least three zeros */
+const scaleInEnding = /(?:^|[^\d])(?:1|10|100)(?:[ \xa0]?000)+(?![\d])/;
+
+/**
+ * The ending of a title that states a scale we have no unit for ("antal/1000 inv"), in
+ * Kolada's words; null when the title has a unit of ours or states no scale. Such values are
+ * not in the bare unit, and the user is told so instead of being offered one.
+ */
+export function koladaUnstatedScale(title: string): string | null {
+  if (koladaUnitFromTitle(title)) return null;
+  return unitEndings(title).find(ending => scaleInEnding.test(ending)) ?? null;
 }

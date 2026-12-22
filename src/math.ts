@@ -10,13 +10,17 @@ import { create, all, Unit as MathJSUnit } from 'mathjs';
 const mathjs = create(all, { predictable: true });
 
 /**
- * Units beyond what mathjs ships with. Three kinds:
+ * Units beyond what mathjs ships with. Four kinds:
  * - new base dimensions (people, money, counts), each with several spellings so
  *   `t CO2e/capita * 1000 person` cancels;
  * - compound units given as a `definition` (never a new `baseName`), so
  *   `pkm / person → km` and `person * km → personkm` work;
  * - Swedish names as reported by SCB/STEM and as users type them, defined in
- *   terms of the mathjs unit so they convert (`1 hektar → 10000 m2`).
+ *   terms of the mathjs unit so they convert (`1 hektar → 10000 m2`);
+ * - scales that sources report counts and money in ("tusental", "mnkr"), so a
+ *   series keeps the numbers its source gives and still converts
+ *   (`12.5 tusental → 12500 antal`). Units with SI prefixes need no such unit:
+ *   "1000 ton" is `kton`.
  *
  * Only ASCII names can be parsed: the mathjs tokenizer stops at "å", so
  * "invånare" is spelled `invanare`. Never alias `inv` (matrix inverse function).
@@ -96,6 +100,35 @@ const customUnits: Record<string, UnitDefinition> = {
     prefixes: 'long', // kilowattimme, megawattimmar, gigawattimmar
     aliases: ['wattimmar'],
   },
+  /* Scales that statistics report counts and money in */
+  "tusental": {
+    definition: '1000 st',
+    prefixes: 'none',
+    aliases: ['tusen'],
+  },
+  "miljoner": {
+    definition: '1000000 st',
+    prefixes: 'none',
+    aliases: ['miljontal'],
+  },
+  "miljarder": {
+    definition: '1000000000 st',
+    prefixes: 'none',
+  },
+  // "mkr" is not offered for millions: with SEK's prefixes it already reads as milli-kronor
+  "tkr": {
+    definition: '1000 SEK',
+    prefixes: 'none',
+  },
+  "mnkr": {
+    definition: '1000000 SEK',
+    prefixes: 'none',
+  },
+  "mdkr": {
+    definition: '1000000000 SEK',
+    prefixes: 'none',
+  },
+
   // mathjs has no percent unit of its own; a dimensionless hundredth. Only
   // survives arithmetic because the instance is created with `predictable`
   // (see above); the evaluator converts the result into the goal's declared

@@ -13,12 +13,11 @@ import { Trans, useTranslation } from "react-i18next";
 import SelectMultipleSearch from "../elements/combobox/selectMultipleSearch";
 import FormWrapper from "../formWrapper";
 import styles from "./queryBuilder.module.css";
-import { IconDatabaseSearch, IconSearch, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconDatabaseSearch, IconSearch, IconX } from "@tabler/icons-react";
 import { useRecipe } from "@/components/recipe/context/recipeContext.use";
 import getTableContent from "@/lib/api/getTableContent";
 import { externalSelectionKey } from "@/functions/recipe";
 import { RecipeDataTypes } from "@/functions/recipe/types/enums";
-import { isMathjsUnit } from "@/functions/recipe/vectorAndMaskUtils";
 import { isUnitFlag, parseUnit } from "@/functions/unit";
 import { allOurUnits } from "@/math";
 import TextSingleAutocomplete from "../elements/combobox/textSingleAutocomplete";
@@ -44,9 +43,10 @@ export default function RecipeQueryBuilder({
 
   // The unit of the fetched data is not derivable from the APIs in general (Trafa
   // never states it, PxWeb sometimes does), so the user declares it here and it is
-  // saved onto the variable. Seeded from the variable, then from a reported unit
-  // until the user types something.
-  const [unitInput, setUnitInput] = useState<string>(variable && !isUnitFlag(variable.unit) ? variable.unit : "");
+  // saved onto the variable. Seeded from the variable, then from what the source
+  // reports (see readReportedUnit) until the user types something.
+  const savedUnit = variable && !isUnitFlag(variable.unit) ? variable.unit : "";
+  const [unitInput, setUnitInput] = useState<string>(savedUnit);
   const unitTouchedRef = useRef(false);
   // Descriptions of the currently selected metric(s); often the only place the source states a unit
   const [metricDescriptions, setMetricDescriptions] = useState<string[]>([]);
@@ -542,11 +542,10 @@ export default function RecipeQueryBuilder({
 
     getTableContent(tableId, dataSource, query, lang).then(result => {
       setTableContent(result);
-      // Suggest a reported unit while the user hasn't declared one themselves
-      const reportedUnit = result?.unit?.base;
-      if (reportedUnit && !unitTouchedRef.current && isMathjsUnit(parseUnit(reportedUnit))) {
-        setUnitInput(reportedUnit);
-      }
+      // Suggest the unit the source reports, scale included, while the user hasn't declared one
+      // themselves. Without a suggestion the field goes back to the variable's own unit: the
+      // previous table's unit must not linger on values it was never said about.
+      if (!unitTouchedRef.current) setUnitInput(result?.unit?.suggested ?? savedUnit);
       setIsLoading(false);
     }).catch((err: unknown) => {
       const errorMessage = err instanceof Error ? err.message : String(err);
@@ -863,6 +862,17 @@ export default function RecipeQueryBuilder({
                       ))}
                       {tableContent.unit?.base ?
                         <p>{t("components:query_builder.reported_unit")}: <strong>[{tableContent.unit.base}]</strong></p>
+                        : null}
+                      {/* The reported unit with the scale the source states elsewhere (its label), or in our spelling */}
+                      {tableContent.unit?.suggested && tableContent.unit.suggested !== tableContent.unit.base ?
+                        <p>{t("components:query_builder.suggested_unit")}: <strong>[{tableContent.unit.suggested}]</strong></p>
+                        : null}
+                      {/* A scale we have no unit for: the values are not in the bare unit, so say it instead of suggesting one */}
+                      {tableContent.unit?.unstatedScale ?
+                        <p role="status" className="flex gap-25 align-items-center" style={{ color: 'var(--orange, #b45309)' }}>
+                          <IconAlertTriangle aria-hidden="true" width={18} height={18} style={{ minWidth: '18px' }} />
+                          {t("components:query_builder.unstated_scale", { scale: tableContent.unit.unstatedScale })}
+                        </p>
                         : null}
                     </>);
                   })()}
