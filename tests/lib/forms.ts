@@ -162,10 +162,17 @@ export async function submitForm(page: Page, apiPath: string, method: "POST" | "
   return (await response).status();
 }
 
-/** The goal edit form is ready once its manual series rows have hydrated from the goal (first year `firstYear`) */
+/**
+ * The goal edit form is ready once it shows the goal (its manual series starts at `firstYear`)
+ * and React has hydrated it. The fields come as markup from the server, so they are there
+ * about a second before the form is live, and it is at hydration that the form takes the
+ * timestamp its stale-data check rests on (`useFormTimestamp`). `HydratedForm` keeps
+ * `method="dialog"` on the form until then.
+ */
 export async function expectGoalEditFormReady(page: Page, firstYear = "2020") {
   await expect(visible(page, "#goalName")).toBeVisible({ timeout: 30_000 });
   await expect(visible(page, `#goal-dataseries [data-row="0"][data-column="1"] input`)).toHaveValue(firstYear, { timeout: 30_000 });
+  await expect(visible(page, 'form[name="goalForm"]')).not.toHaveAttribute("method", "dialog", { timeout: 30_000 });
 }
 
 /**
