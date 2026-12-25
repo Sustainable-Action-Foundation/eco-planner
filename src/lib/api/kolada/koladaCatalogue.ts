@@ -4,7 +4,7 @@
 import "server-only";
 
 import { cacheLife, cacheTag } from "next/cache";
-import { fetchKoladaAreas, fetchKoladaKpis } from "./koladaFetch";
+import { fetchKoladaAreas, fetchKoladaKpiDescription, fetchKoladaKpis } from "./koladaFetch";
 import type { KoladaArea, KoladaKpiSummary } from "./koladaTypes";
 
 /** Every KPI, slimmed. `failed` marks a failed fetch, cached for minutes instead of days. */
@@ -18,6 +18,18 @@ export async function getCachedKoladaKpis(): Promise<{ kpis: KoladaKpiSummary[] 
   if (failed || !kpis) cacheLife("minutes");
   else cacheLife("days");
   return { kpis, failed: failed || !kpis };
+}
+
+/** Kolada's description of one KPI, or null when it has none. `failed` marks a failed fetch, cached for minutes instead of days. */
+export async function getCachedKoladaKpiDescription(kpiId: string): Promise<{ description: string | null, failed: boolean }> {
+  'use cache: upstream';
+  cacheTag('koladaCatalogue');
+
+  let failed = false;
+  const description = await fetchKoladaKpiDescription(kpiId, { onFailure: () => { failed = true; } });
+  if (failed) cacheLife("minutes");
+  else cacheLife("days");
+  return { description, failed };
 }
 
 /** The municipalities, the regions and the nation. `failed` marks a failed fetch, cached for minutes instead of days. */

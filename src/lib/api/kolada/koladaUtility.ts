@@ -54,8 +54,9 @@ export function koladaKpisToTableList(kpis: KoladaKpiSummary[]): ApiTableListEnt
  * The selection metadata of a KPI, built from its catalogue record and the area list (Kolada
  * has no metadata endpoint). A KPI is a single measure with every year, so the only thing to
  * pick is the area: no metric and no time dimension.
+ * @param description Kolada's description of the KPI, which the catalogue record does not carry
  */
-export function buildKoladaTableMetadata(kpi: KoladaKpiSummary, areas: KoladaArea[]): KoladaCompatTableMetadata {
+export function buildKoladaTableMetadata(kpi: KoladaKpiSummary, areas: KoladaArea[], description?: string | null): KoladaCompatTableMetadata {
   const option = (area: KoladaArea): KoladaCompatDimensionValue => ({ type: "dimensionValue", value: area.id, label: area.title });
   const byTitle = (a: KoladaArea, b: KoladaArea) => a.title.localeCompare(b.title, "sv");
 
@@ -76,6 +77,7 @@ export function buildKoladaTableMetadata(kpi: KoladaKpiSummary, areas: KoladaAre
       options: [...nation, ...municipalities, ...regions].map(option),
     }],
     language: "sv",
+    ...(description ? { description } : {}),
     api: "Kolada",
   };
 }

@@ -7,7 +7,7 @@ import type { UpstreamFailureReporter } from "../apiTypes";
 import { ExternalDataset, isTransientStatus, retryAfterMs, sleep } from "../utility";
 import type { Sleep } from "../utility";
 import type { KoladaArea, KoladaKpi, KoladaKpiSummary, KoladaPage } from "./koladaTypes";
-import { isKoladaAreaId, summarizeKoladaKpis } from "./koladaUtility";
+import { isKoladaAreaId, isKoladaKpiId, summarizeKoladaKpis } from "./koladaUtility";
 
 /** The most rows Kolada gives per page; asking for more is a 422 */
 const KoladaMaxPageSize = 5000;
@@ -98,6 +98,22 @@ export async function fetchKoladaPages<T>(path: string, options: KoladaFetchOpti
 export async function fetchKoladaKpis(options: KoladaFetchOptions = {}): Promise<KoladaKpiSummary[] | null> {
   const kpis = await fetchKoladaPages<KoladaKpi>("kpi", options);
   return kpis ? summarizeKoladaKpis(kpis) : null;
+}
+
+/**
+ * Kolada's description of one KPI: what is counted, for whom, and where it comes from. Null
+ * when the KPI has none, does not exist, or could not be fetched (then `onFailure` is called).
+ * The catalogue we keep leaves descriptions out (they are half of its 5 MB), so the one that
+ * is wanted is asked for by itself.
+ */
+export async function fetchKoladaKpiDescription(kpiId: string, options: KoladaFetchOptions = {}): Promise<string | null> {
+  if (!isKoladaKpiId(kpiId)) return null;
+  const kpis = await fetchKoladaPages<KoladaKpi>(`kpi/${kpiId}`, options);
+  const description = kpis?.find(kpi => kpi?.id === kpiId)?.description;
+  if (typeof description !== "string") return null;
+  // Kolada's texts carry line breaks written out as a backslash and an n, often one at the very end
+  const cleaned = description.replace(/\\n/g, "\n").trim();
+  return cleaned === "" ? null : cleaned;
 }
 
 /** The municipalities, the regions and the nation. Null when they could not be fetched. */

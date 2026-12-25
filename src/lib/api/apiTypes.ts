@@ -75,6 +75,8 @@ export type TrafaCompatTableMetadata = {
   regularDimensions: TrafaCompatRegularDimension[];
   hierarchies: TrafaCompatHierarchy[];
   language: string;
+  /** What the source says the table measures, when it says; only Kolada does today */
+  description?: string;
   api: "Trafa";
 }
 
@@ -87,6 +89,8 @@ export type PxWebCompatTableMetadata = {
   regularDimensions: PxWebCompatRegularDimension[];
   hierarchies?: never;
   language: string;
+  /** What the source says the table measures, when it says; only Kolada does today */
+  description?: string;
   api: "PxWeb";
 }
 
@@ -101,6 +105,11 @@ export type KoladaCompatTableMetadata = {
   regularDimensions: KoladaCompatRegularDimension[];
   hierarchies?: never;
   language: string;
+  /**
+   * Kolada's description of the KPI: what is counted, for whom, and its source. A title alone
+   * misleads ("Timavlönade, kommun, antal" counts the municipality's own staff, not the area's).
+   */
+  description?: string;
   api: "Kolada";
 }
 

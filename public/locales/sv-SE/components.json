@@ -222,6 +222,7 @@
     "showing_table_count": "Visar {{shown}} av {{total}} tabeller",
     "suggested_unit": "Föreslagen enhet",
     "table": "Tabell",
+    "table_description": "Källans beskrivning",
     "time_unit_annual": "Årsvis",
     "time_unit_monthly": "Månadsvis",
     "time_unit_other": "Övrig",

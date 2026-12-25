@@ -840,6 +840,13 @@ export default function RecipeQueryBuilder({
             </div>
 
             <div className={`${styles['dialog-pane']} ${styles['dialog-preview']}`}>
+            {/* What the source says the table measures, as soon as a table is chosen: a title alone can mislead about what is counted */}
+            {tableMetadata?.description ?
+              <p className="margin-top-0 font-size-14px" lang={tableMetadata.language} data-testid="table-description">
+                <span className="font-weight-500">{t("components:query_builder.table_description")}: </span>
+                {tableMetadata.description}
+              </p>
+              : null}
             <output className="block">
               {tableContent && tableContent.values.length > 0 ? (
                 <div>
