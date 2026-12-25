@@ -220,6 +220,7 @@
     "selection_incomplete": "Urvalet är ofullständigt: välj {{fields}}.",
     "series_summary": "Serie: {{count}} perioder ({{first}}–{{last}}).",
     "showing_table_count": "Visar {{shown}} av {{total}} tabeller",
+    "suggested_unit": "Föreslagen enhet",
     "table": "Tabell",
     "time_unit_annual": "Årsvis",
     "time_unit_monthly": "Månadsvis",
@@ -227,6 +228,7 @@
     "time_unit_quarterly": "Kvartalsvis",
     "time_unit_weekly": "Veckovis",
     "unit_help": "Enheten för den hämtade datan. Källorna anger den sällan själva; beskrivningen ovan kan ge en ledtråd.",
+    "unstated_scale": "Källan anger värdena i en skala som ingen av våra enheter har: {{scale}}. Ange en enhet som stämmer med värdena, eller räkna om dem i formeln.",
     "value": "Värde"
   },
   "recipe_editor": {

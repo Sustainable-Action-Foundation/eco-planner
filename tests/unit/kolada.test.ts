@@ -5,7 +5,7 @@ import { parseUnit } from "../../src/functions/unit";
 import { isMathjsUnit } from "../../src/functions/recipe/vectorAndMaskUtils";
 import type { ApiSelectionItem } from "../../src/lib/api/apiTypes";
 import type { KoladaArea, KoladaDataRow, KoladaKpi, KoladaKpiSummary } from "../../src/lib/api/kolada/koladaTypes";
-import { koladaUnitFromTitle } from "../../src/lib/api/kolada/koladaUnit";
+import { koladaUnitFromTitle, koladaUnstatedScale } from "../../src/lib/api/kolada/koladaUnit";
 import { buildKoladaTableMetadata, isKoladaAreaId, isKoladaKpiId, koladaKpisToTableList, koladaRowsToValues, readKoladaSelection, summarizeKoladaKpis } from "../../src/lib/api/kolada/koladaUtility";
 
 /*
@@ -107,6 +107,8 @@ test.describe("koladaUnitFromTitle", () => {
     ["Elbilsladdpunkter, totalt antal", null], // "totalt antal" is not a unit ending we list
     ["Laddpunkter, antal", "antal"],
     ["Personalkostnader, kr/inv", "kr/invanare"],
+    ["Nettokostnad kollektivtrafik, tkr", "tkr"],
+    ["Investeringar, mnkr", "mnkr"],
     // A discontinued KPI keeps its unit before the marker
     ["Genomsnittlig körsträcka med personbil, MWh/inv (-2024)", "MWh/invanare"],
     ["Fossiloberoende personbilar, andel (%) (- 2023)", "procent"],
@@ -125,6 +127,22 @@ test.describe("koladaUnitFromTitle", () => {
       expect(koladaUnitFromTitle(title)).toBe(unit);
     });
   }
+
+  test("an ending that states a scale we have no unit for is passed on in Kolada's words", () => {
+    expect(koladaUnstatedScale("Elbilar, antal/1000 inv")).toBe("antal/1000 inv");
+    expect(koladaUnstatedScale("Anmälda brott, antal/100 000 inv")).toBe("antal/100 000 inv");
+    expect(koladaUnstatedScale("Elbilar, antal/1000 inv (-2024)")).toBe("antal/1000 inv");
+  });
+
+  test("a title with a unit of ours, or without a scale, states none", () => {
+    expect(koladaUnstatedScale("Nettokostnad kollektivtrafik, tkr")).toBeNull();
+    expect(koladaUnstatedScale("Elproduktion från vindkraft inom det geografiska området, MWh")).toBeNull();
+    expect(koladaUnstatedScale("Genomsnittlig körsträcka med personbil, mil/inv")).toBeNull();
+    expect(koladaUnstatedScale("Kostnad äldreomsorg, kr/inv 65+")).toBeNull();
+    expect(koladaUnstatedScale("Kommunindex")).toBeNull();
+    // A year is not a scale
+    expect(koladaUnstatedScale("Befolkningsprognos 2030, index")).toBeNull();
+  });
 
   test("every suggested unit is one of ours", () => {
     for (const [title, unit] of cases) {

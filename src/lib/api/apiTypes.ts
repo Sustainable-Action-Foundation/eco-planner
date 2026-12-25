@@ -22,7 +22,6 @@ export type DatasetData = {
   alternateNames?: string[]
 };
 
-// TODO: See if we can include any unit returned by external APIs
 export type ApiTableContent = {
   id: string;
   values: {
@@ -33,9 +32,15 @@ export type ApiTableContent = {
     label?: string;
     source?: string;
   }[];
+  /** What the source says about the unit, when it says anything; see `readReportedUnit` */
   unit?: {
+    /** The unit in the source's own words */
     base?: string;
     decimals?: number;
+    /** One of our units for the values as fetched, with any scale the source states (tusental, kton, mnkr) */
+    suggested?: string;
+    /** A scale the source states that no unit of ours carries: the values are not in the bare unit */
+    unstatedScale?: string;
   }
 }
 

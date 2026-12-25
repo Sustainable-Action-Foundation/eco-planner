@@ -235,7 +235,43 @@ function solarRouter(data: Router): Router {
   return (request, call) => request.url.pathname.endsWith("/metadata") ? json(stemSolarMetadataFixture) : data(request, call);
 }
 
+/** The solar content with other words for its contents: the reported unit and the label of the chosen contents */
+function contentReporting(unit: { base: string, decimals: number } | null, label: string): PxWebTableContent {
+  return {
+    ...stemSolarContentFixture,
+    dimension: {
+      ...stemSolarContentFixture.dimension,
+      ContentsCode: {
+        label: "ApiContentsVariableName",
+        category: { index: { "N": 0 }, label: { "N": label }, ...(unit ? { unit: { "N": unit } } : {}), child: null },
+        extension: { elimination: false },
+      },
+    },
+  };
+}
+
 test.describe("getPxWebTableContent", () => {
+  test("a scale stated only in the contents' label is put into the suggested unit", async () => {
+    // SCB TAB5435 reports "antal" for "Antal personer, tusental"
+    const content = contentReporting({ base: "antal", decimals: 0 }, "Antal personer, tusental");
+    const { result } = await withFetch(solarRouter(() => json(content)), () => getPxWebTableContent("EN0123_1", "STEM", [...solarSelection]));
+    expect(result?.unit).toEqual({ base: "antal", decimals: 0, suggested: "tusental" });
+  });
+
+  test("a reported scale we have no unit for is passed on in the source's words, without a suggestion", async () => {
+    // SCB TAB161 reports "10 000-tal" for hours
+    const content = contentReporting({ base: "10 000-tal", decimals: 0 }, "Referensveckan, 10 000-tal timmar");
+    const { result } = await withFetch(solarRouter(() => json(content)), () => getPxWebTableContent("EN0123_1", "STEM", [...solarSelection]));
+    expect(result?.unit).toEqual({ base: "10 000-tal", decimals: 0, unstatedScale: "10 000-tal" });
+  });
+
+  test("contents without a unit field get one from a label that ends in a unit, and none otherwise", async () => {
+    const withUnitInLabel = await withFetch(solarRouter(() => json(contentReporting(null, "Installerad effekt, MW"))), () => getPxWebTableContent("EN0123_1", "STEM", [...solarSelection]));
+    expect(withUnitInLabel.result?.unit).toEqual({ suggested: "MW" });
+    const plain = await withFetch(solarRouter(() => json(contentReporting(null, "Installerad effekt"))), () => getPxWebTableContent("EN0123_1", "STEM", [...solarSelection]));
+    expect(plain.result?.unit).toBeUndefined();
+  });
+
   test("adds the open-ended time selection, posts it, and reads one value per period", async () => {
     const { result, requests } = await withFetch(solarRouter(() => json(stemSolarContentFixture)), () => getPxWebTableContent("EN0123_1", "STEM", [...solarSelection]));
     expect(requests.map(request => request.method)).toEqual(["GET", "POST"]);
@@ -244,7 +280,7 @@ test.describe("getPxWebTableContent", () => {
 
     expect(result?.id).toBe("EN0123_1");
     expect(result?.metadata).toEqual([{ label: stemSolarMetadataFixture.label, source: "Energimyndigheten" }]);
-    expect(result?.unit).toEqual({ base: "antal", decimals: 0 });
+    expect(result?.unit).toEqual({ base: "antal", decimals: 0, suggested: "antal" });
     expect(result?.values).toHaveLength(9);
     expect(result?.values[0]).toEqual({ period: "2016", value: "10" });
     // A null value becomes an empty string rather than "null"

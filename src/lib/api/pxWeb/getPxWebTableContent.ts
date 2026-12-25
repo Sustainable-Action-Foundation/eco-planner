@@ -10,6 +10,7 @@ import { isStandardObject } from "@/types/typeguards";
 import type { ApiTableContent, ApiSelectionItem, UpstreamFailureReporter } from "../apiTypes";
 import { ExternalDataset, isTransientStatus, retryAfterMs, sleep } from "../utility";
 import type { Sleep } from "../utility";
+import { readReportedUnit } from "../reportedUnit";
 import getPxWebTableMetadata from "./getPxWebTableMetadata";
 import type { PxWebTableContent } from "./pxWebApiV2Types";
 
@@ -102,12 +103,20 @@ export default async function getPxWebTableContent(tableId: string, externalData
       }],
     };
 
-    // Try to extract unit
+    // What the source says about the unit: the unit of the chosen contents, and its label, which
+    // is sometimes the only place a scale is stated ("Antal personer, tusental" with the unit "antal")
     if (tableContent.role.metric?.length === 1) {
       const metricDimensionName = tableContent.role.metric[0];
-      const metricDimension = tableContent.dimension[metricDimensionName];
-      if ("unit" in metricDimension.category) {
-        resultTable.unit = metricDimension.category.unit[Object.keys(metricDimension.category.unit)[0]];
+      const category = tableContent.dimension[metricDimensionName].category;
+      const reported = "unit" in category ? category.unit[Object.keys(category.unit)[0]] : undefined;
+      const contentsCode = "unit" in category ? Object.keys(category.unit)[0] : Object.keys(category.label ?? {})[0];
+      const read = readReportedUnit({ unit: reported?.base, label: contentsCode ? category.label?.[contentsCode] : undefined });
+      if (reported || read.unit || read.unstatedScale) {
+        resultTable.unit = {
+          ...reported,
+          ...(read.unit ? { suggested: read.unit } : {}),
+          ...(read.unstatedScale ? { unstatedScale: read.unstatedScale } : {}),
+        };
       }
     }
 
